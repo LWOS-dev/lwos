@@ -7,7 +7,8 @@ EXTERNAL_NAMES = hello textdemo memtest memloop a b exit ghost reddot \
 				 smce
 EXTERNAL_EXES = $(addprefix $(BIN_DIR)/external/,$(addsuffix .exe,$(EXTERNAL_NAMES)))
 EXTERNAL_CFLAGS = $(CFLAGS_APP) -nostdinc -fno-pic \
-    -fno-asynchronous-unwind-tables -fno-unwind-tables -Werror
+    -fno-asynchronous-unwind-tables -fno-unwind-tables -Werror \
+	-Wno-unused-parameter
 EXTERNAL_MKEXE = $(BUILD_DIR)/tools/mkexe
 
 $(EXTERNAL_MKEXE): tools/mkexe/mkexe.c tools/mkexe/mkexe.h tools/mkexe/hdr.h \

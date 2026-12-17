@@ -1,0 +1,16 @@
+# LWOS-LABO — Development Philosophy
+
+LWOS-LABO is an experimental environment for exploring, prototyping, and refining the architecture of LWOS.
+
+**Our goal is understanding, not merely producing code.**
+
+1. **Explore first.** Prioritize system-wide architecture, component relationships, interfaces, and data flows before low-level implementation details.
+2. **Prototype freely.** Use AI agents, collaboration, established patterns, and automation to reduce repetitive work and test ideas quickly.
+3. **Compare alternatives.** Explore different approaches, explain their trade-offs, constraints, and consequences rather than prematurely settling on one.
+4. **Make reasoning explicit.** Document important assumptions, design decisions, experimental results, and unresolved questions.
+5. **Avoid premature optimization.** Do not spend disproportionate effort polishing isolated components before understanding their role in the whole system.
+6. **Preserve authorship.** Clearly distinguish human design decisions, AI-assisted implementation, and verified results.
+
+Experimental code is disposable; acquired knowledge is not.
+
+**The purpose of this laboratory is to discover what LWOS should become, not simply to accumulate more code.**
