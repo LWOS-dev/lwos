@@ -65,6 +65,29 @@ void gfx_update_rect(PRECT p) {
         }
     }
 }
+/* The untouched backbuffer supplies both the contrast color and the restore pixel. */
+static void outline_pixel(int x, int y, int show) {
+    if ((DWORD)x >= fb_w || (DWORD)y >= fb_h) return;
+    PDWORD source = (PDWORD)((PBYTE)bb + y*pitch);
+    PDWORD target = (PDWORD)((PBYTE)fb + y*pitch);
+    target[x] = source[x] ^ (show ? 0xffffffu : 0);
+}
+
+void gfx_drag_outline(PCRECT rect, int show) {
+    int right = rect->x + rect->w - 1;
+    int bottom = rect->y + rect->h - 1;
+    for (int x = 0; x < rect->w; x++) {
+        if (x % 8 >= 4) continue;
+        outline_pixel(rect->x+x, rect->y, show);
+        outline_pixel(rect->x+x, bottom, show);
+    }
+    for (int y = 1; y < rect->h-1; y++) {
+        if (y % 8 >= 4) continue;
+        outline_pixel(rect->x, rect->y+y, show);
+        outline_pixel(right, rect->y+y, show);
+    }
+}
+
 void gfx_update_region() {
     for (int i=0; i<dirty_rect_cnt; i++) {
         gfx_update_rect(&dirty_rects[i]);

@@ -31,6 +31,7 @@ void gfx_update_rect(PRECT p);
 void gfx_update_region(void);
 void gfx_invalidate_rect(PCRECT r);
 void gfx_update(void);
+void gfx_drag_outline(PCRECT rect, int show);
 void gfx_fill(DWORD color);
 
 void set_vf_img(PVOID ptr);

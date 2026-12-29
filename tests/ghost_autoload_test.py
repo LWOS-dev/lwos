@@ -14,6 +14,139 @@ RM = symbols('resman')
 GHOST = symbols('external/ghost')
 
 
+def check_multiwindow(base, qmp, word, memory, wait_for, key):
+    layers = base + GHOST['layers']
+    focus = base + GHOST['focus_window']
+    count = base + GHOST['count']
+
+    def move(x, y):
+        for _ in range(30):
+            dx = x - word(RM['position'])
+            dy = y - word(RM['position'] + 4)
+            if not dx and not dy:
+                break
+            qmp('input-send-event', {'events': [
+                {'type': 'rel', 'data': {'axis': axis, 'value': max(-60, min(60, delta))}}
+                for axis, delta in [('x', dx), ('y', dy)]]})
+            time.sleep(.08)
+        else:
+            raise AssertionError('mouse did not reach target')
+
+    def button(down):
+        qmp('input-send-event', {'events': [
+            {'type': 'btn', 'data': {'button': 'left', 'down': down}}]})
+        time.sleep(.15)
+
+    def click(x, y):
+        move(x, y)
+        button(True)
+        button(False)
+
+    # i386 TEXT_WINDOW starts with GUI_TEXT_WINDOW and task id.
+    def cells(window):
+        return memory(window + 24 + 16, 4000)[::2]
+
+    wait_for(lambda: word(count) == 1 and b'[/BIN]' in cells(word(layers)))
+    first = word(layers)
+    key('n')
+    wait_for(lambda: word(count) == 2 and b'[/BIN]' in cells(word(layers + 4)))
+    second = word(layers + 4)
+    assert word(first + 20) != word(second + 20)
+    assert word(first + 24) != word(second + 24)
+    assert word(focus) == word(second + 24)
+    click(300, 200)
+    key('b')
+    wait_for(lambda: b'$ b' in cells(second))
+    click(35, 150)
+    wait_for(lambda: word(layers + 4) == first and word(focus) == word(first + 24))
+    click(300, 200)
+    key('n')
+    wait_for(lambda: b'$ n' in cells(first))
+    click(680, 200)
+    wait_for(lambda: word(layers + 4) == second and word(focus) == word(second + 24))
+    key('c')
+    wait_for(lambda: b'$ bc' in cells(second))
+    assert b'$ n ' in cells(first) and word(count) == 2
+    click(700, 36)
+    wait_for(lambda: word(focus) == 0)
+    for expected in (3, 4):
+        key('n')
+        wait_for(lambda: word(count) == expected and word(focus) != 0)
+        click(700, 36)
+        wait_for(lambda: word(focus) == 0)
+    key('n')
+    wait_for(lambda: word(base + GHOST['error_message']) != 0)
+    assert word(count) == 4
+    click(35, 150)
+    key('a')
+    wait_for(lambda: b'$ na' in cells(first))
+    # Drag the front CCP over other windows. Compare the preview with the
+    # original pixels, including gaps and the adjacent scanline.
+    fb = word(base + GHOST['fb'])
+    pitch = word(base + GHOST['pitch'])
+
+    def sample():
+        return [word(fb + y*pitch + x*4) for y in (128, 129) for x in range(256, 264)]
+
+    move(100, 60)
+    button(True)
+    wait_for(lambda: word(base + GHOST["drag"]) == first)
+    original = sample()
+    move(180, 140)
+    expected = [pixel ^ 0xffffff if i < 4 else pixel for i, pixel in enumerate(original)]
+    wait_for(lambda: sample() == expected)
+    assert (word(first), word(first + 4)) == (16, 48)
+    key('esc')
+    wait_for(lambda: sample() == original)
+    button(False)
+    assert (word(first), word(first + 4)) == (16, 48)
+    assert word(focus) == word(first + 24)
+    move(100, 60)
+    button(True)
+    wait_for(lambda: word(base + GHOST["drag"]) == first)
+    move(180, 140)
+    wait_for(lambda: sample() == expected)
+    move(word(base + GHOST['fb_w']) - 1, word(base + GHOST['fb_h']) - 1)
+    wait_for(lambda: sample() == original)
+    button(False)
+    edge = (word(base + GHOST['fb_w']) - 648, word(base + GHOST['fb_h']) - 428)
+    wait_for(lambda: (word(first), word(first + 4)) == edge)
+    move(400, 300)
+    assert (word(first), word(first + 4)) == edge
+    assert word(focus) == word(first + 24)
+    # The rightmost title button captures the press independently of dragging.
+    x, y = edge[0] + 634, edge[1] + 14
+    move(x, y)
+    button(True)
+    wait_for(lambda: word(base + GHOST["pressed_close"]) == first)
+    move(x - 40, y)
+    button(False)
+    wait_for(lambda: word(base + GHOST["pressed_close"]) == 0)
+    assert word(count) == 4 and (word(first), word(first + 4)) == edge
+    move(x, y)
+    button(True)
+    wait_for(lambda: word(base + GHOST["pressed_close"]) == first)
+    key('esc')
+    wait_for(lambda: word(base + GHOST["pressed_close"]) == 0)
+    button(False)
+    assert word(count) == 4 and word(focus) == word(first + 24)
+    click(x, y)
+    wait_for(lambda: word(count) == 3 and word(focus) == 0)
+    assert b'$ bc' in cells(second)
+
+    # Reuse the freed slot and dismiss a naturally exited CCP.
+    key('n')
+    wait_for(lambda: word(count) == 4 and word(focus) != 0)
+    replacement = word(layers + 12)
+    for character in ('e', 'x', 'i', 't', 'ret'):
+        key(character)
+    wait_for(lambda: word(replacement + 32) == 5)
+    click(word(replacement) + 634, word(replacement + 4) + 14)
+    wait_for(lambda: word(count) == 3)
+    click(700, 36)
+    wait_for(lambda: word(focus) == 0)
+
+
 def check(machine, scenario):
     with tempfile.TemporaryDirectory(prefix='lwcnc-autoload-') as directory:
         work = Path(directory)
@@ -102,9 +235,9 @@ def check(machine, scenario):
                     time.sleep(.15)
 
                 qmp('qmp_capabilities')
-                if scenario in ('normal', 'text', 'text-conflict'):
+                if scenario in ('normal', 'text', 'text-conflict', 'multiwindow'):
                     wait_for(lambda: word(RM['keyboard_owner']) == 1 and state(0) == 4)
-                    wait_for(lambda: state(1) == 4)
+                    wait_for(lambda: state(1) in (2, 3, 4))
                     assert memory(RM['task'] + 168 + 8, 10) == b'GHOST.EXE\0'
                     base = word(RM['task'] + 168 + 28)
 
@@ -122,7 +255,14 @@ def check(machine, scenario):
                     wait_for(lambda: word(RM['position']) == x+20 and
                              word(RM['position']+4) == y+10)
                     wait_for(pointer_visible)
-                    wait_for(lambda: state(1) == 4)
+                    wait_for(lambda: state(1) in (2, 3, 4))
+                    for _ in range(12):
+                        if word(RM["position"] + 4) < 48:
+                            break
+                        qmp("input-send-event", {"events": [
+                            {"type": "rel", "data": {"axis": "y", "value": -60}}]})
+                        time.sleep(.08)
+                    assert word(RM["position"] + 4) < 48
                     qmp('input-send-event', {'events': [
                         {'type':'btn', 'data':{'button':'left', 'down':True}}]})
                     wait_for(lambda: word(RM['buttons']) & 1)
@@ -130,7 +270,7 @@ def check(machine, scenario):
                         {'type':'btn', 'data':{'button':'left', 'down':False}}]})
                     wait_for(pointer_visible)
                     wait_for(lambda: not (word(RM['buttons']) & 1))
-                    wait_for(lambda: state(1) == 4)
+                    wait_for(lambda: state(1) in (2, 3, 4))
                     if scenario == 'text-conflict':
                         baseline = memory(0x300000, 0x20000)
                         key('t')
@@ -244,12 +384,16 @@ def check(machine, scenario):
                         # Unfocus without closing: host exit must kill/reap a waiter.
                         click(700, 500)
                         wait_for(lambda: word(focus) == 0)
+                    if scenario == 'multiwindow':
+                        check_multiwindow(base, qmp, word, memory, wait_for, key)
                     key('a')
                     assert state(0) == 4, 'monitor consumed GUI input'
                     assert word(RM['keyboard_owner']) == 1
                     key('esc')
                     wait_for(lambda: state(1) == 5 and word(RM['keyboard_owner']) == 0)
                     assert word(RM['task'] + 168 + 52) == 0
+                    if scenario == 'multiwindow':
+                        assert all(state(i) == 0 for i in range(2, 6))
                     if scenario == 'text':
                         assert state(2) == 0, 'host exit leaked child'
                 elif scenario == 'return':
@@ -284,5 +428,5 @@ def check(machine, scenario):
 
 if __name__ == '__main__':
     for machine in ('pc', 'q35'):
-        for scenario in ('normal', 'return', 'missing', 'invalid'):
+        for scenario in ('normal', 'multiwindow', 'return', 'missing', 'invalid'):
             check(machine, scenario)

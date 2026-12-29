@@ -1,5 +1,5 @@
 # 外部程序: 每个 .c 对应一个可重定位 LWP EXE, 只通过公开 ABI 调用系统。
-EXTERNAL_NAMES = hello textdemo memtest memloop a b exit ghost reddot \
+EXTERNAL_NAMES = hello blank textdemo memtest memloop a b exit ghost reddot \
 				 shader \
 				 xtal \
 				 calc \
@@ -85,7 +85,7 @@ $(FSROOT)/MEMTEST.EXE: $(BIN_DIR)/external/memtest.exe
 $(FSROOT)/MEMLOOP.EXE: $(BIN_DIR)/external/memloop.exe
 
 # Programs defining main() get a private CRT/stdout and the TEXT image flag.
-TEXT_PROGRAMS := textdemo hello ccp smce
+TEXT_PROGRAMS := blank textdemo hello ccp smce
 TEXT_ELFS := $(addprefix $(BIN_DIR)/external/,$(addsuffix .elf,$(TEXT_PROGRAMS)))
 $(BIN_DIR)/external/ccp.elf: $(addprefix $(BUILD_DIR)/lib/app/,string.o fs.o mem.o bitmap.o convert.o)
 TEXT_EXES := $(TEXT_ELFS:.elf=.exe)
@@ -97,6 +97,9 @@ $(TEXT_EXES): $(BIN_DIR)/external/%.exe: $(BIN_DIR)/external/%.elf $(EXTERNAL_MK
 
 
 $(BIN_DIR)/external/smce.elf: $(addprefix $(BUILD_DIR)/lib/app/,string.o fs.o mem.o bitmap.o convert.o)
+
+FSROOT_FILES += $(FSROOT)/BLANK.EXE
+$(FSROOT)/BLANK.EXE: $(BIN_DIR)/external/blank.exe
 
 FSROOT_FILES += $(FSROOT)/HELLO.EXE
 $(FSROOT)/HELLO.EXE: $(BIN_DIR)/external/hello.exe

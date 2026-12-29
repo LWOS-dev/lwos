@@ -4,4 +4,9 @@
 
 | 编号 | 专题 | 目标 |
 |---|---|---|
-| 01 | [GHOST 多窗口](01-multiwindow/00-index.md) | 在同一桌面操作两个独立的 CCP 文本窗口。 |
+| 01 | [GHOST 多窗口](01-multiwindow/00-index.md) | 在同一桌面操作两个独立的 CCP 文本窗口。已验收。 |
+| 02 | [Connection](02-connection/00-index.md) | 普通用户通过标准网络客户端连接 LWOS，逐步验证 FTP、SSH 和远程桌面。设计中。 |
+
+## 公共待处理项目
+
+[硬属性与软属性、任务回收、本地与公共内存](../spec3index.md)跨越多个专题，在公共清单中跟踪。

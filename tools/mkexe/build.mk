@@ -7,6 +7,7 @@ MKEXE_INPUTS = tools/mkexe/Makefile tools/mkexe/build.mk \
     lib/include/dev/blockdev.h
 
 $(MKEXE_TEST_EXE): $(MKEXE_INPUTS)
-	$(MAKE) -C tools/mkexe test-exe \
-	    TARGET=$(abspath $(BUILD_DIR)/tools/mkexe) \
+	# Keep the shared packer under the parent make, even with -B -j.
+	$(MAKE) -C tools/mkexe test-elf \
 	    TEST_DIR=$(abspath $(BUILD_DIR)/tools/mkexe-test)
+	$(EXTERNAL_MKEXE) $(@D)/test.elf $@

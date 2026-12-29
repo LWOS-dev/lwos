@@ -14,9 +14,12 @@ typedef struct _GUI_DISPLAY {
     DWORD width, height;
 } GUI_DISPLAY, *PGUI_DISPLAY;
 
+enum { GUI_MIN_COLS = 4, GUI_MIN_LINES = 2 }; /* 32 x 32 client pixels */
+
 typedef struct _GUI_TEXT_WINDOW {
     int x, y;
     PCSTR caption;
+    int cols, lines; /* Visible cells. A zero pair selects the full text buffer. */
 } GUI_TEXT_WINDOW;
 extern RTPCS mouse_rect;
 
@@ -26,6 +29,8 @@ void gui_draw_desktop(PCSTR message);
 void gui_draw_desktop_c(void);
 void gui_draw_error(PCSTR message);
 RECT gui_text_window_rect(const GUI_TEXT_WINDOW *window);
+int gui_close_contains(const GUI_TEXT_WINDOW *window, int x, int y);
+int gui_title_contains(const GUI_TEXT_WINDOW *window, int x, int y);
 int gui_text_window_contains(const GUI_TEXT_WINDOW *window, int x, int y);
 void gui_draw_text_window(const GUI_TEXT_WINDOW *window,
                           const RM_TEXT_SNAPSHOT *snapshot, int focused);

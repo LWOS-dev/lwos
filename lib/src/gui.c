@@ -61,36 +61,70 @@ void gui_draw_error(PCSTR message) {
     if (message)puts_xy(16,32,message,0xff5555,DESKTOP_COLOR);
 }
 RECT gui_text_window_rect(const GUI_TEXT_WINDOW *window) {
-    return (RECT){window->x,window->y,
-        LW_TEXT_COLS*CELL_W+2*BORDER,LW_TEXT_LINES*CELL_H+TITLE_H+2*BORDER};
+    int cols = window->cols, lines = window->lines;
+    if (!cols && !lines) {
+        cols = LW_TEXT_COLS;
+        lines = LW_TEXT_LINES;
+    } else if (cols < GUI_MIN_COLS || cols > (int)LW_TEXT_COLS ||
+               lines < GUI_MIN_LINES || lines > (int)LW_TEXT_LINES) {
+        cols = 320 / CELL_W;
+        lines = 240 / CELL_H;
+    }
+    return (RECT){window->x, window->y,
+        cols*CELL_W+2*BORDER, lines*CELL_H+TITLE_H+2*BORDER};
 }
 int gui_text_window_contains(const GUI_TEXT_WINDOW *window, int x, int y) {
     RECT r=gui_text_window_rect(window);
     return (long long)x>=r.x && (long long)y>=r.y &&
         (long long)x<(long long)r.x+r.w && (long long)y<(long long)r.y+r.h;
 }
+static RECT close_rect(RECT frame) {
+    return (RECT){frame.x + frame.w - BORDER - TITLE_H, frame.y + BORDER,
+                  TITLE_H, TITLE_H};
+}
+
+int gui_close_contains(const GUI_TEXT_WINDOW *window, int x, int y) {
+    RECT button = close_rect(gui_text_window_rect(window));
+    return x >= button.x && x < button.x + button.w &&
+           y >= button.y && y < button.y + button.h;
+}
+
+int gui_title_contains(const GUI_TEXT_WINDOW *window, int x, int y) {
+    RECT frame = gui_text_window_rect(window);
+    RECT button = close_rect(frame);
+    return x >= frame.x + BORDER && x < button.x &&
+           y >= button.y && y < button.y + button.h;
+}
+
 void gui_draw_text_window(const GUI_TEXT_WINDOW *window,
                           const RM_TEXT_SNAPSHOT *snapshot, int focused) {
     RECT r=gui_text_window_rect(window);
     int client_x=r.x+BORDER, title_y=r.y+BORDER;
     int client_y=title_y+TITLE_H;
     DWORD title_color=focused ? 0x000080 : 0x555555;
+    int cols = (r.w - 2*BORDER) / CELL_W;
+    int lines = (r.h - TITLE_H - 2*BORDER) / CELL_H;
     draw_rect(&r,0xaaaaaa);
-    draw_rectr(client_x,title_y,LW_TEXT_COLS*CELL_W,TITLE_H,title_color);
-    /* Keep long titles inside the title bar and leave room for exit status. */
+    draw_rectr(client_x,title_y,cols*CELL_W,TITLE_H,title_color);
+    RECT button = close_rect(r);
+    draw_rect(&button, 0x992222);
+    int text_y = title_y + (TITLE_H - CELL_H) / 2;
+    putc_xy(button.x + (button.w - CELL_W) / 2, text_y, 'X', 0xffffff, 0x992222);
+    int text_x = client_x + 4;
+    int limit = (button.x - text_x) / CELL_W;
+    if (snapshot->task_state == TASK_DEAD && limit >= 8) {
+        char code[9] = {0};
+        hex_xlat((DWORD)snapshot->exit_code, code, 8);
+        puts_xy(button.x - 8*CELL_W, text_y, code, 0xffffff, title_color);
+        limit -= 9;
+    }
     if (window->caption) {
-        int limit=snapshot->task_state==TASK_DEAD ? 64 : 79;
-        for (int i=0;i<limit && window->caption[i];i++)
-            putc_xy(client_x+4+i*CELL_W,title_y+2,(BYTE)window->caption[i],
-                0xffffff,title_color);
+        for (int i = 0; i < limit && window->caption[i]; i++)
+            putc_xy(text_x + i*CELL_W, text_y, (BYTE)window->caption[i],
+                    0xffffff, title_color);
     }
-    if (snapshot->task_state==TASK_DEAD) {
-        char code[9]={0};
-        hex_xlat((DWORD)snapshot->exit_code,code,8);
-        puts_xy(client_x+(LW_TEXT_COLS-14)*CELL_W,title_y+2,code,0xffffff,title_color);
-    }
-    for (DWORD y=0;y<LW_TEXT_LINES;y++)
-        for (DWORD x=0;x<LW_TEXT_COLS;x++) {
+    for (DWORD y=0;y<(DWORD)lines;y++)
+        for (DWORD x=0;x<(DWORD)cols;x++) {
             WORD cell=snapshot->cells[y*LW_TEXT_COLS+x];
             BYTE ch=(BYTE)cell;
             if ((x+y*LW_TEXT_COLS)!=snapshot->cursor) {
@@ -151,20 +185,19 @@ void rectp_capture(PRTPCS p, PGUI_DISPLAY f) {
     if (!f || !f->backbuffer)return;
     if (!p)return;
     if (!p->buffer)rectp_alloc(p);
-    int x,y,w,h,tw,th;
+    int x,y,w,h;
     x=p->info.x;
     y=p->info.y;
     w=p->info.w;
     h=p->info.h;
-    tw=f->width;
-    th=f->height;
+    DWORD stride = lw_get_fb_pitch() / sizeof(DWORD);
     if (x<0 || y<0 || w<0 || h<0)return;
     for (int xc=0; xc<w; xc++) {
-        if ((x+xc)>(f->width))break;
+        if ((x+xc)>=(f->width))break;
         for (int yc=0; yc<h; yc++) {
-            if ((y+yc)>(f->height))break;
+            if ((y+yc)>=(f->height))break;
             ((PDWORD)p->buffer)[xc+yc*w]=
-            ((PDWORD)f->backbuffer)[xc+x+(yc+y)*f->width];
+            ((PDWORD)f->backbuffer)[xc+x+(yc+y)*stride];
         }
     }
 }
@@ -172,19 +205,18 @@ void rectp_restore(PRTPCS s, PGUI_DISPLAY f) {
     if (!f || !f->backbuffer)return;
     if (!s)return;
     if (!s->buffer)return;
-    int x,y,w,h,tw,th;
+    int x,y,w,h;
     x=s->info.x;
     y=s->info.y;
     w=s->info.w;
     h=s->info.h;
-    tw=f->width;
-    th=f->height;
+    DWORD stride = lw_get_fb_pitch() / sizeof(DWORD);
     if (x<0 || y<0 || w<0 || h<0)return;
     for (int xc=0; xc<w; xc++) {
-        if ((x+xc)>(f->width))break;
+        if ((x+xc)>=(f->width))break;
         for (int yc=0; yc<h; yc++) {
-            if ((y+yc)>(f->height))break;
-            ((PDWORD)f->backbuffer)[xc+x+(yc+y)*f->width]=
+            if ((y+yc)>=(f->height))break;
+            ((PDWORD)f->backbuffer)[xc+x+(yc+y)*stride]=
             ((PDWORD)s->buffer)[xc+yc*w];
         }
     }
