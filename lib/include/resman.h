@@ -24,7 +24,8 @@ enum {
     RM_ERR_ABI = -5,
     RM_ERR_RELOC = -6,
     RM_ERR_NOT_IMPLEMENTED = -7,
-    RM_ERR_TIMEOUT = -8
+    RM_ERR_TIMEOUT = -8,
+    RM_ERR_QUEUE_FULL = -9
 };
 
 enum {
@@ -70,6 +71,9 @@ enum {
     LW_RM_SLOT_NET_SEND,
     LW_RM_SLOT_NET_CLOSE,
     LW_RM_SLOT_NET_INFO,
+    LW_RM_SLOT_IPC_ENDPOINT,
+    LW_RM_SLOT_IPC_SEND,
+    LW_RM_SLOT_IPC_RECV,
     LW_RM_SLOT_COUNT
 };
 
@@ -165,6 +169,21 @@ int rm_attach(PVOID base);
 #define rm_image_run            RM_CALL(LW_RM_SLOT_IMAGE_RUN,       int (*)(PRM_IMAGE, PCLW_ENV, int *))
 #define rm_image_unload         RM_CALL(LW_RM_SLOT_IMAGE_UNLOAD,    int (*)(PRM_IMAGE))
 #define rm_task_create          RM_CALL(LW_RM_SLOT_TASK_CREATE,     int (*)(PRM_IMAGE, PCLW_ENV, PDWORD))
+/* Endpoints identify live task instances. Messages are copied by value.
+ * The kernel supplies sender. recv(0 ms) polls and returns RM_ERR_TIMEOUT
+ * on an empty inbox. Positive timeouts use the same bound as rm_sleep.
+ */
+#define RM_IPC_CAPACITY 8u
+typedef struct {
+    DWORD sender;
+    DWORD type;
+    DWORD cookie;
+    DWORD value;
+} RM_MESSAGE;
+#define rm_ipc_endpoint RM_CALL(LW_RM_SLOT_IPC_ENDPOINT, int (*)(DWORD, PDWORD))
+#define rm_ipc_send RM_CALL(LW_RM_SLOT_IPC_SEND, int (*)(DWORD, const RM_MESSAGE *))
+#define rm_ipc_recv RM_CALL(LW_RM_SLOT_IPC_RECV, int (*)(RM_MESSAGE *, DWORD))
+
 /* exit: success never returns; monitor/foreground calls return an error.
  * kill: stop another live task. reap: nonblocking, DEAD only; returns its
  * exit code and releases image, stack, GDT and slot. IDs are reusable slots. */

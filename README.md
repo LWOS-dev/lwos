@@ -83,7 +83,11 @@ LWOS 重视手工编程，也欢迎大家在许可证允许的范围内修改、
 ```sh
 make        # 构建 lwcnc.img 和编译命令索引
 make run    # 构建镜像并用 Bochs 启动
+make run-part  # Bochs 分区实验，首次创建 256 MiB 工作盘，后续保留更改
+make run-layout  # Bochs 三区模拟盘，系统卷、DATA、RECOVERY，另留 48 MiB
 ```
+
+分区实验可参考 [新建 FAT32 卷操作流程](spec3/P04-PartitionManager/04-volume.md)。
 
 镜像为 MBR + FAT32，构建时使用 512 字节扇区、每簇 1 扇区。`fsroot/` 是镜像暂存目录；`resources/` 的文件递归打包到镜像 `/RES/`。`tools/mkfat` 保留作实验代码，不是当前镜像制作路径。QEMU 也用于仓库的部分测试脚本，但 `make run` 不会自动选择 QEMU。
 

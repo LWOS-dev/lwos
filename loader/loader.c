@@ -13,6 +13,7 @@ typedef void* uint0_p;
 
 #include "abi.h"
 #include "bootdisk.h"
+#include "flash.h"
 
 #define NULL (0)
 
@@ -108,7 +109,7 @@ void putc(char c) {
     update_cursor();
 }
 
-void puts(char* s) {
+void puts(const char* s) {
     while (*s) {
         putc(*s);
         s++;
@@ -261,7 +262,7 @@ typedef struct {
 } MBR_PTE; // MBR partition table entry
 
 uint8_t num_fat = 0;
-uint16_t fat_size = 0; // in sectors
+uint32_t fat_size = 0; // in sectors
 uint32_t start_lba = 0;
 uint32_t root_cluster = 0;
 uint16_t reserved_sector = 0;
@@ -316,7 +317,7 @@ int fat_init() {
     }
 
     num_fat = *(uint8_p)(fat_buf+0x10);
-    fat_size = *(uint16_p)(fat_buf+0x24);
+    fat_size = *(uint32_p)(fat_buf+0x24);
     reserved_sector = *(uint16_p)(fat_buf+0x0e);
     puts("NUM_FATS ");
     put_dword(num_fat);
@@ -499,6 +500,59 @@ static int head_check(uint32_p h) {
     return 0;
 }
 
+/* Optional one-shot maintenance, before loading the normal runtime. */
+static int flash_boot(void) {
+    DWORD cluster, size;
+    search_file("FLASH   REQ", &cluster, &size);
+    if (!cluster && !size) return 0;
+    if (cluster < 2 || size != 512 || cluster / 128 >= fat_size ||
+        (QWORD)start_lba + cluster - 2 >=
+            (QWORD)mbrpte[part_entry].lba + mbrpte[part_entry].lba_count) return -1;
+    FLASH_REQUEST request;
+    DWORD lba = cluster_to_lba(cluster);
+    disk_read_checked(lba, 1, &request);
+    if (!request.magic) return 0;
+    if (request.magic != FLASH_MAGIC || request.checksum != flash_crc(&request, 508) ||
+        request.request_lba != lba || next_cluster(cluster) < 0x0ffffff8u)
+        return -1;
+
+    DWORD partition = mbrpte[part_entry].lba;
+    disk_read_checked(partition, 1, fat_buf);
+    if (request.boot_crc != flash_crc(fat_buf, 512) ||
+        (QWORD)partition + *(uint32_p)(fat_buf + 32) != request.disk_sectors ||
+        (QWORD)partition + mbrpte[part_entry].lba_count != request.disk_sectors ||
+        lba < start_lba || lba >= request.start) return -1;
+
+    search_file("UPDATE  IMG", &cluster, &size);
+    if (cluster < 2 || size != request.bytes || !size || size % 512 || size / 512 > request.start ||
+        (QWORD)start_lba + cluster - 2 != request.start ||
+        (QWORD)request.start + size / 512 != request.disk_sectors) return -1;
+    /* Verify continuity without printing a trace per cluster. */
+    DWORD cached = 0xffffffffu;
+    for (DWORD i = 0; i < size / 512; i++, cluster++) {
+        if (cluster / 128 >= fat_size) return -1;
+        if (cached != cluster / 128) {
+            cached = cluster / 128;
+            disk_read_checked(partition + reserved_sector + cached, 1, fat_buf);
+        }
+        DWORD link = ((uint32_p)fat_buf)[cluster % 128] & 0x0fffffffu;
+        if (i + 1 == size / 512 ? link < 0x0ffffff8u : link != cluster + 1)
+            return -1;
+    }
+
+    search_file("FLASH   EXE", &cluster, &size);
+    if (!size || size > FLASH_LIMIT - FLASH_BASE) return -1;
+    for (DWORD offset = 0; offset < size; offset += 512) {
+        if (cluster < 2 || cluster / 128 >= fat_size ||
+            (QWORD)start_lba + cluster - 2 >= request.start) return -1;
+        disk_read_checked(cluster_to_lba(cluster), 1, (PVOID)(FLASH_BASE + offset));
+        cluster = next_cluster(cluster);
+    }
+    if (cluster < 0x0ffffff8u || flash_crc((PCVOID)FLASH_BASE, size) != request.program_crc)
+        return -1;
+    return ((FLASH_ENTRY)FLASH_BASE)(&request, puts);
+}
+
 uint32_t execute(const char* str) {
     char buf[20];
     char filename[12];
@@ -519,6 +573,9 @@ uint32_t execute(const char* str) {
     uint32_t size = 0;
 
     switch (str[0]) {
+        case 'F':case 'f':
+            if (flash_boot()) puts("FLASH preflight failed; continuing boot\n\r");
+            break;
         case 'A':case 'a': {
             // attach ABI
             uint32_p h = (uint32_p)address;

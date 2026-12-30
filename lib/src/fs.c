@@ -308,6 +308,10 @@ int fs_file_read(PFS_FILE file, PVOID buffer, DWORD count, PDWORD read_count) {
 }
 
 int fs_mount(PFS_VOLUME fs, PBLKDEV device) {
+    return fs_mount_partition(fs, device, 0);
+}
+
+int fs_mount_partition(PFS_VOLUME fs, PBLKDEV device, DWORD slot) {
     if (!fs)
         return FS_ERR_FORMAT;
     memzero(fs, sizeof(*fs));
@@ -321,9 +325,10 @@ int fs_mount(PFS_VOLUME fs, PBLKDEV device) {
     if (read16(fs->buffer + 0x1fe) != 0xaa55)
         return FS_ERR_FORMAT;
 
-    /* 选 FAT32 分区, 无需依赖 MBR active 标志。 */
+    if (slot > 4) return FS_ERR_ARGUMENT;
     DWORD part_lba = 0, part_sectors = 0;
-    for (int i = 0; i < 4; i++) {
+    for (DWORD i = 0; i < 4; i++) {
+        if (slot && slot != i+1) continue;
         PCBYTE p = fs->buffer + 0x1be + i * 16;
         if (p[4] == 0x0b || p[4] == 0x0c) {
             part_lba = read32(p + 8);
@@ -686,6 +691,135 @@ static int invalidate_fsinfo(PFS_VOLUME fs) {
     write32(fs->buffer + 492, 0xffffffffu);
     err = write_sector(fs, fs->fsinfo_lba);
     return err ? err : fs_sync(fs);
+}
+
+/* The caller owns the volume exclusively. Keep the old chain reachable until
+ * the new data and FAT links have both survived a read-back. */
+static int check_tail_chain(PFS_VOLUME fs, DWORD first, DWORD count, int allocated) {
+    for (DWORD i = 0; i < count; i++) {
+        DWORD cluster = first + i;
+        DWORD copies = fs->fat_mirrored ? fs->fat_count : 1;
+        for (DWORD copy = 0; copy < copies; copy++) {
+            QWORD base = fs->fat_mirrored
+                ? (QWORD)fs->fat_base_lba + (QWORD)copy * fs->fat_sectors
+                : fs->fat_lba;
+            int rc = read_sector(fs, base + cluster / 128);
+            if (rc) return rc;
+            DWORD value = read32(fs->buffer + (cluster % 128)*4) & 0x0fffffffu;
+            if (!allocated) {
+                if (value) return FS_ERR_NOFREE;
+            } else if (i + 1 == count ? value < 0x0ffffff8u : value != cluster + 1) {
+                return FS_ERR_FORMAT;
+            }
+        }
+    }
+    return 0;
+}
+
+static int copy_to_tail(PFS_VOLUME fs, DWORD source, DWORD first, DWORD count) {
+    BYTE data[512];
+    for (DWORD i = 0; i < count; i++) {
+        QWORD dest = cluster_to_lba(fs, first + i);
+        int rc = read_sector(fs, cluster_to_lba(fs, source));
+        if (rc) return rc;
+        memcpy(data, fs->buffer, sizeof(data));
+        rc = write_sector(fs, dest);
+        if (rc) return rc;
+        rc = read_sector(fs, dest);
+        if (rc) return rc;
+        for (unsigned j = 0; j < sizeof(data); j++)
+            if (data[j] != fs->buffer[j]) return FS_ERR_IO;
+        DWORD next = 0;
+        rc = next_cluster(fs, source, &next);
+        if (rc < 0) return rc;
+        if (rc != (i + 1 < count)) return FS_ERR_FORMAT;
+        source = next;
+    }
+    return fs_sync(fs);
+}
+
+int fs_stage_tail(PFS_VOLUME fs, PCSTR path, int move, PDWORD start_lba, PDWORD bytes) {
+    if (!fs || !fs->mounted || !fs->device) return FS_ERR_NOT_MOUNTED;
+    if (!start_lba || !bytes || !path) return FS_ERR_ARGUMENT;
+    if (fs->sectors_per_cluster != 1 || fs->device->sector_size != 512 ||
+        (QWORD)fs->data_lba + fs->cluster_count > fs->device->sectors)
+        return FS_ERR_RANGE;
+
+    FS_FILE file = {0};
+    int rc = fs_file_open(fs, path, &file);
+    if (rc) return rc;
+    DWORD source = file.first_cluster;
+    DWORD length = file.length;
+    FEP_T pos = file.entry_pos;
+    BYTE attr = file.attr;
+    fs_file_close(&file);
+    if (attr & 1) return FS_ERR_READ_ONLY;
+    if (!length) return FS_ERR_ARGUMENT;
+    DWORD count = 1 + (length - 1) / 512;
+    if (count > fs->cluster_count) return FS_ERR_FORMAT;
+    DWORD first = 2 + fs->cluster_count - count;
+    *start_lba = (DWORD)cluster_to_lba(fs, first);
+    *bytes = length;
+    if (source == first) return check_tail_chain(fs, first, count, 1);
+
+    /* Bound traversal by the exact file size, rejecting cycles and partial overlap. */
+    DWORD current = source;
+    for (DWORD i = 0; i < count; i++) {
+        if (current >= first) return FS_ERR_NOFREE;
+        DWORD next = 0;
+        rc = next_cluster(fs, current, &next);
+        if (rc < 0) return rc;
+        if (rc != (i + 1 < count)) return FS_ERR_FORMAT;
+        current = next;
+    }
+    rc = check_tail_chain(fs, first, count, 0);
+    if (rc || !move) return rc;
+    if (!fs->device->write || !fs->device->flush) return FS_ERR_IO;
+    rc = invalidate_fsinfo(fs);
+    if (rc) return rc;
+
+    DWORD reserved = 0;
+    for (; reserved < count; reserved++) {
+        DWORD value = reserved + 1 == count ? 0x0fffffffu : first + reserved + 1;
+        rc = set_fat(fs, first + reserved, &value);
+        if (rc) {
+            reserved++; /* A mirrored FAT write may have partially succeeded. */
+            goto rollback;
+        }
+    }
+    rc = copy_to_tail(fs, source, first, count);
+    if (rc) goto rollback;
+    rc = check_tail_chain(fs, first, count, 1);
+    if (rc) goto rollback;
+
+    /* From here a failed directory write may already be visible on disk.
+     * Retain both chains on uncertain commit rather than freeing live data. */
+    SFT_T entry;
+    FEP_T actual;
+    rc = fs_lookup_entry(fs, path, &entry, &actual);
+    if (rc) goto rollback;
+    if (entry.cluster != source || entry.length != length ||
+        actual.lba != pos.lba || actual.pos != pos.pos) {
+        rc = FS_ERR_BAD_HANDLE;
+        goto rollback;
+    }
+    rc = dir_update_entry(fs, &pos, first, length);
+    if (rc) return rc;
+    rc = fs_sync(fs);
+    if (rc) return rc;
+    rc = fs_lookup(fs, path, &entry);
+    if (rc) return rc;
+    if (entry.cluster != first || entry.length != length) return FS_ERR_IO;
+    rc = free_clusters(fs, source);
+    if (rc) return rc;
+    return fs_sync(fs);
+
+rollback:
+    while (reserved) {
+        DWORD zero = 0;
+        if (set_fat(fs, first + --reserved, &zero)) rc = FS_ERR_IO;
+    }
+    return fs_sync(fs) ? FS_ERR_IO : rc;
 }
 
 int dir_find_free(PFS_VOLUME fs, DWORD dir_cluster, PFEP_T pos) {

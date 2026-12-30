@@ -108,6 +108,17 @@ static void reset(int selected) {
     pmt_p="";
 }
 int main(void) {
+    remember("   ");
+    assert(!history_count);
+    for (int i=0;i<105;i++) {
+        char line[]="cmd 000";
+        line[4]+=i/100;
+        line[5]+=i/10%10;
+        line[6]+=i%10;
+        remember(line);
+    }
+    assert(history_count==100 && !strcmp(recalled(100),"cmd 005"));
+    assert(!strcmp(recalled(1),"cmd 104"));
     rm_table[LW_RM_SLOT_UPTIME_MS]=(PVOID)uptime_ms;
     rm_table[LW_RM_SLOT_ALLOC]=(PVOID)allocate;
     rm_table[LW_RM_SLOT_FREE]=(PVOID)release;

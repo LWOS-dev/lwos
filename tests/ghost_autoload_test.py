@@ -155,8 +155,10 @@ def check(machine, scenario):
         partition = f'{disk}@@{2048 * 512}'
         if scenario == 'missing':
             subprocess.run(['mdel', '-i', partition, '::/GHOST.EXE'], check=True)
-        elif scenario in ('invalid', 'return'):
+        elif scenario in ('invalid', 'return', 'ipc'):
             source = ROOT / 'fsroot/TEST.EXE'
+            if scenario == 'ipc':
+                source = ROOT / 'build/tests/ipc_probe.exe'
             if scenario == 'invalid':
                 source = work / 'invalid.exe'
                 source.write_bytes(bytes(128))
@@ -396,9 +398,10 @@ def check(machine, scenario):
                         assert all(state(i) == 0 for i in range(2, 6))
                     if scenario == 'text':
                         assert state(2) == 0, 'host exit leaked child'
-                elif scenario == 'return':
+                elif scenario in ('return', 'ipc'):
                     wait_for(lambda: state(1) == 5)
-                    assert word(RM['task'] + 168 + 52) == 42
+                    result = word(RM['task'] + 168 + 52)
+                    assert result == 42, (scenario, result - 2**32 if result >= 2**31 else result)
                     assert word(RM['keyboard_owner']) == 0
                 else:
                     wait_for(lambda: state(0) == 4 and state(63) == 3)

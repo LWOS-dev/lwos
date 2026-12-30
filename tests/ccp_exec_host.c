@@ -1,5 +1,6 @@
 /* Disposable text host exercising the real CCP and synchronous CRT children. */
 #include "abi.h"
+#include "fs.h"
 #include "app.h"
 #include "task.h"
 PVOID *lw_abi_base;
@@ -105,11 +106,43 @@ int lwp_main(PCLW_ENV env) {
     prompt_text="[/BIN]$ ";
     CHECK(window && wait_text(prompt_text,1));
     CHECK(command("pwd"));CHECK(wait_text("/BIN",1));
-    CHECK(command("ls"));CHECK(wait_text("LS.EXE",1));
+    CHECK(send('l') && send(VK_UP) && wait_tail("[/BIN]$ pwd"));
+    CHECK(send(VK_DOWN) && wait_tail("[/BIN]$ l"));
+    CHECK(command("s"));CHECK(wait_text("LS.EXE",1));
+    CHECK(command("part list"));CHECK(wait_text("gap [131072,524288) 192 MiB",1));
+    CHECK(command("part create 4 522240 33 --apply"));CHECK(wait_text("part: range",1));
+    CHECK(command("part create 2 131072 64"));CHECK(wait_text("part: preview create",1));
+    CHECK(command("part create 2 131072 64 --apply"));CHECK(wait_text("part: create OK",1));
+    CHECK(command("part create 3 131072 64 --apply"));CHECK(wait_tail(prompt_text));
+    CHECK(command("part list"));CHECK(wait_text("gap [262144,524288) 128 MiB",1));
+    CHECK(command("part delete 1 --apply"));CHECK(wait_text("part: use slot",1));
+    CHECK(command("part init 2 test"));CHECK(wait_text("part: preview init",1));
+    CHECK(command("part check 2"));CHECK(wait_text("part: invalid volume",1));
+    CHECK(command("part init 2 test --apply"));CHECK(wait_text("part: init OK",1));
+    CHECK(command("part init 2 again --apply"));CHECK(wait_text("part: metadata not blank",1));
+    static FS_VOLUME volume;
+    static FS_FILE file;
+    static BYTE data[700];
+    DWORD n;
+    CHECK(fs_mount_partition(&volume,lw_blk_get(0),2)==0);
+    CHECK(fs_touch(&volume,"/PROBE.BIN")==0);
+    CHECK(fs_file_open(&volume,"/PROBE.BIN",&file)==0);
+    for (unsigned i=0;i<sizeof(data);i++) data[i]=(BYTE)(i+17);
+    CHECK(!fs_file_write(&file,data,sizeof(data),&n) && n==sizeof(data));
+    CHECK(!fs_file_close(&file) && !fs_sync(&volume));
+    CHECK(!fs_mount_partition(&volume,lw_blk_get(0),2));
+    CHECK(!fs_file_open(&volume,"/PROBE.BIN",&file));
+    for (unsigned i=0;i<sizeof(data);i++) data[i]=0;
+    CHECK(!fs_file_read(&file,data,sizeof(data),&n) && n==sizeof(data));
+    for (unsigned i=0;i<sizeof(data);i++) CHECK(data[i]==(BYTE)(i+17));
+    CHECK(!fs_file_close(&file));
+    CHECK(command("part check 2"));CHECK(wait_text("part: check OK slot=2 label=TEST",1));
+    CHECK(command("part format 2 --apply"));CHECK(wait_text("part: format OK",1));
+    CHECK(command("part delete 2 --apply"));CHECK(wait_text("part: delete OK",1));
     CHECK(command("cd .."));prompt_text="[/]$ ";
     CHECK(wait_text(prompt_text,1));stage=1;
     for (unsigned i=0;i<3;i++) {
-        CHECK(command("hello"));
+        CHECK(command("argtest"));
         CHECK(wait_text("Hello, world!",1));
     }
     stage=2;

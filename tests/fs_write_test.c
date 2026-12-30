@@ -151,6 +151,46 @@ int main(void) {
     CHECK(fs_file_truncate(&f)==FS_ERR_IO && f.write_failed && f.length==700);
     CHECK(get32(disk[1]+old*4)!=0);
     CHECK(fs_file_close(&f)==0);
+    fixture(&fs);
+    CHECK(dir_create_entry(&fs,2,"DUMMY   IMG",&e,&pos)==0);
+    fat(3,6);
+    fat(6,0x0fffffff);
+    memcpy(disk[4],data,512);
+    memcpy(disk[7],data+512,188);
+    CHECK(dir_update_entry(&fs,&pos,3,700)==0);
+    DWORD start, length;
+    int baseline = writes;
+    dev.sectors = 10;
+    CHECK(fs_stage_tail(&fs,"/DUMMY.IMG",1,&start,&length)==FS_ERR_RANGE);
+    dev.sectors = 20;
+    for (int i=11;i<20;i++) disk[i][0]=0xa5;
+    fat(9,0x0fffffff);
+    CHECK(fs_stage_tail(&fs,"/DUMMY.IMG",1,&start,&length)==FS_ERR_NOFREE);
+    fat(9,0);
+    fat(6,3);
+    CHECK(fs_stage_tail(&fs,"/DUMMY.IMG",1,&start,&length)==FS_ERR_FORMAT);
+    fat(6,0x0fffffff);
+    CHECK(fs_stage_tail(&fs,"/DUMMY.IMG",0,&start,&length)==0);
+    CHECK(writes==baseline && start==9 && length==700);
+    fail_at=writes+5; /* first data write after reserving two mirrored entries */
+    CHECK(fs_stage_tail(&fs,"/DUMMY.IMG",1,&start,&length)==FS_ERR_IO);
+    CHECK(fs_lookup(&fs,"/DUMMY.IMG",&e)==0 && e.cluster==3);
+    CHECK(get32(disk[1]+32)==0 && get32(disk[2]+36)==0);
+    CHECK(fs_stage_tail(&fs,"/DUMMY.IMG",1,&start,&length)==0);
+    CHECK(fs_file_open(&fs,"/DUMMY.IMG",&f)==0 && f.first_cluster==8);
+    CHECK(fs_file_read(&f,out,sizeof(out),&n)==0 && n==700);
+    for (DWORD i=0;i<n;i++) CHECK(out[i]==data[i]);
+    CHECK(fs_file_close(&f)==0);
+    for (int i=1;i<=2;i++) {
+        CHECK(get32(disk[i]+12)==0 && get32(disk[i]+24)==0);
+        CHECK(get32(disk[i]+32)==9 && get32(disk[i]+36)==0x0fffffff);
+    }
+    baseline=writes;
+    CHECK(fs_stage_tail(&fs,"/DUMMY.IMG",1,&start,&length)==0 && writes==baseline);
+    for (int i=11;i<20;i++) CHECK(disk[i][0]==0xa5);
+    dev.sectors = 11;
+    CHECK(fs_stage_tail(&fs,"/DUMMY.IMG",0,&start,&length)==0 && start==9);
+    printf("PASS: volume tail planning, fragmented copy, rollback and repeat move\n");
     printf("PASS: file write, truncate/rewrite, cyclic chain and I/O failure cleanup\n");
     return 0;
 }

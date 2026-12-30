@@ -83,6 +83,8 @@ enum {
 
 /* 挂载第一个 FAT32 MBR 分区; 不探测设备, 不输出文字。 */
 int fs_mount(PFS_VOLUME fs, PBLKDEV device);
+/* 1..4 selects one primary MBR slot without fallback. 0 keeps fs_mount semantics. */
+int fs_mount_partition(PFS_VOLUME fs, PBLKDEV device, DWORD slot);
 /* 完整目录项包含起始簇、长度和属性。 */
 int fs_lookup(PFS_VOLUME fs, PCSTR path, PSFT_T out);
 int resolve_path(PFS_VOLUME fs, PCSTR path, PDWORD cluster);
@@ -153,6 +155,8 @@ int fs_file_eof(PFS_FILE file);
 int raw_read(PFS_VOLUME fs, PVOID buffer, DWORD cluster, DWORD sector_count);
 
 int fs_sync(PFS_VOLUME fs);
+/* Stage at the end of the mounted FAT32 volume only. move=0 checks placement only. */
+int fs_stage_tail(PFS_VOLUME fs, PCSTR path, int move, PDWORD start_lba, PDWORD bytes);
 int get_fat(PFS_VOLUME fs, DWORD cluster, PDWORD value);
 int set_fat(PFS_VOLUME fs, DWORD cluster, PCDWORD value);
 int find_free_cluser(PFS_VOLUME fs, PDWORD cluster);

@@ -12,6 +12,7 @@ PINT_DESC sys_idt;
 IDTR sys_idtr;
 static TASK_RUNTIME runtime[TASK_MAX];
 static PTASK idle_task;
+static DWORD next_endpoint;
 
 void gdt_update(void) {
     asm volatile("lgdt %0" : : "m"(sys_gdtr) : "memory");
@@ -345,15 +346,88 @@ static void task_unlock(DWORD flags) {
     asm volatile("pushl %0; popfl" :: "r"(flags) : "memory", "cc");
 }
 
+/* Called under task_lock. Reap clears the private runtime, including the
+ * mailbox. Never reuse an endpoint during this boot, even on counter wrap. */
+static DWORD live_endpoint(DWORD id) {
+    if (id >= IDLE_TASK_ID) return 0;
+    DWORD state = task[id].state;
+    if (state != TASK_READY && state != TASK_RUNNING && state != TASK_WAITING)
+        return 0;
+    if (!runtime[id].endpoint && next_endpoint != 0xffffffffu)
+        runtime[id].endpoint = ++next_endpoint;
+    return runtime[id].endpoint;
+}
+
+int resman_ipc_endpoint(DWORD id, PDWORD endpoint) {
+    if (!endpoint || id >= IDLE_TASK_ID) return RM_ERR_ARGUMENT;
+    DWORD flags = task_lock();
+    *endpoint = live_endpoint(id);
+    task_unlock(flags);
+    return *endpoint ? RM_OK : RM_ERR_NOT_READY;
+}
+
+int resman_ipc_send(DWORD endpoint, const RM_MESSAGE *message) {
+    if (!endpoint || !message) return RM_ERR_ARGUMENT;
+    DWORD flags = task_lock();
+    int rc = RM_ERR_NOT_READY;
+    DWORD sender = current_task ? live_endpoint(current_task->id) : 0;
+    if (sender) {
+        for (DWORD id = 0; id < IDLE_TASK_ID; id++) {
+            PTASK_RUNTIME target = &runtime[id];
+            if (target->endpoint != endpoint || !live_endpoint(id)) continue;
+            if (target->inbox_count == RM_IPC_CAPACITY) {
+                rc = RM_ERR_QUEUE_FULL;
+                break;
+            }
+            DWORD tail = (target->inbox_head + target->inbox_count) % RM_IPC_CAPACITY;
+            target->inbox[tail] = *message;
+            target->inbox[tail].sender = sender;
+            target->inbox_count++;
+            task_wake_locked(id, TASK_WAIT_IPC);
+            rc = RM_OK;
+            break;
+        }
+    }
+    task_unlock(flags);
+    return rc;
+}
+
+int resman_ipc_recv(RM_MESSAGE *out, DWORD timeout_ms) {
+    if (!out || timeout_ms > RM_SLEEP_MAX_MS) return RM_ERR_ARGUMENT;
+    DWORD flags = task_lock();
+    int rc = RM_ERR_NOT_READY;
+    if (!current_task || current_task == idle_task || current_task->state != TASK_RUNNING)
+        goto done;
+    PTASK_RUNTIME self = &runtime[current_task->id];
+    if (!self->inbox_count && timeout_ms) {
+        if (!(flags & 0x200) || !idle_task) goto done;
+        current_task->wake_tick = timer_ticks + timeout_ms + 1;
+        while (!self->inbox_count && (int)(timer_ticks - current_task->wake_tick) < 0)
+            task_block_locked(TASK_WAIT_IPC);
+        current_task->wake_tick = 0;
+    }
+    rc = RM_ERR_TIMEOUT;
+    if (self->inbox_count) {
+        *out = self->inbox[self->inbox_head];
+        self->inbox_head = (self->inbox_head + 1) % RM_IPC_CAPACITY;
+        self->inbox_count--;
+        rc = RM_OK;
+    }
+done:
+    task_unlock(flags);
+    return rc;
+}
+
 /* Called by IRQ0 with interrupts masked. Signed differences tolerate tick
  * wrap as long as each requested sleep is shorter than half the tick range.
  */
 int task_timer_tick(DWORD now) {
     int woke=resman_net_timer_tick(now);
     for (DWORD id=0;id<TASK_MAX;id++) {
-        if (task[id].state==TASK_WAITING && runtime[id].wait_reason==TASK_WAIT_TIMER &&
+        DWORD reason = runtime[id].wait_reason;
+        if (task[id].state==TASK_WAITING && (reason==TASK_WAIT_TIMER || reason==TASK_WAIT_IPC) &&
             (int)(now-task[id].wake_tick)>=0) {
-            task_wake_locked(id,TASK_WAIT_TIMER);
+            task_wake_locked(id,reason);
             woke=1;
         }
     }

@@ -28,7 +28,27 @@ static int console_readkey(void) {
             return EOF;
     }
 }
+enum { HISTORY_SIZE = 100 };
+static CHAR history[HISTORY_SIZE][sizeof(prompt)];
+static unsigned history_next, history_count;
+
+static void remember(PCSTR line) {
+    PCSTR text=line;
+    skip_ws(&text);
+    if (!*text) return;
+    strcpy(history[history_next],line);
+    history_next=(history_next+1)%HISTORY_SIZE;
+    if (history_count<HISTORY_SIZE) history_count++;
+}
+
+static PCSTR recalled(unsigned distance) {
+    return history[(history_next+HISTORY_SIZE-distance)%HISTORY_SIZE];
+}
+
 static void readline(void) {
+    unsigned distance=0;
+    CHAR draft[sizeof(prompt)];
+    prompt[0]=0;
     PSTR p=prompt;
     for (;;) {
         DWORD t;
@@ -36,6 +56,24 @@ static void readline(void) {
         switch (t) {
             case EOF:return;
             case VK_ENTER:goto done;
+            case VK_UP:
+            case VK_DOWN:
+                if (t==VK_UP) {
+                    if (distance==history_count) break;
+                    *p=0;
+                    if (!distance) strcpy(draft,prompt);
+                    distance++;
+                } else {
+                    if (!distance) break;
+                    distance--;
+                }
+                while (p>prompt) {
+                    printf("\b \b");
+                    p--;
+                }
+                strcpy(prompt,distance ? recalled(distance) : draft);
+                while (*p) putchar(*p++);
+                break;
             case VK_BKSPACE:{
                 if (p>prompt) {
                     printf("\b \b");
@@ -48,6 +86,7 @@ static void readline(void) {
     }
 done:
     *p=0;
+    remember(prompt);
     printf("\n");
 }
 static int program_path(PCSTR command,PSTR path) {

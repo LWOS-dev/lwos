@@ -28,11 +28,7 @@
 | ~0x80000 | 0x9FFFF | **EBDA 可能在这里** | 永久 | 起点看 BDA 的 `[0x40E]`，不同机器不同 |
 | 0xA0000 | 0xFFFFF | 显存窗口 / ROM | — | |
 
-> **已知隐患**：`boot/stage2.s:pm_entry` 把 `esp` 设为 `0xA0000`，loader 在这个栈上运行。
-> 栈往下长，第一次 push 就写到 0x9FFFC，也就是**大多数机器 EBDA 的位置**（常见起点
-> 0x9FC00，有些笔记本 EBDA 更大）。Bochs 下没事，真机上可能踩坏 EBDA，进而导致之后的
-> BIOS 跳板（INT 10h）行为异常。建议把 loader 栈放到 0x90000，或者按 `[0x40E]` 算出
-> EBDA 起点再往下留余量。
+> **P04 回归修正**。旧版 STAGE2 从 0xA0000 向下使用 LOADER 栈，覆盖了 Bochs 从 0x9FC00 开始的 EBDA，导致 INT 13h AH=42h 失败。现将栈顶下移至 0x80000，栈向低地址增长。详见 [Bochs 复验](../spec3/P04-PartitionManager/02-bochs.md)。
 
 ### 1MB 以上
 

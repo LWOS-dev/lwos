@@ -15,3 +15,11 @@ $(LOADER_ELF): $(LOADER_OBJS) loader/loader.ld
 FSROOT_FILES += $(FSROOT)/LOADER.BIN $(FSROOT)/BOOT.INI
 $(FSROOT)/LOADER.BIN: $(LOADER_BIN)
 $(FSROOT)/BOOT.INI:   loader/boot.ini
+
+# Fixed-address boot program, independent of the LWP runtime.
+$(BIN_DIR)/flash.elf: $(BUILD_DIR)/loader/flash.o $(BUILD_DIR)/loader/bootdisk.o loader/flash.ld
+	@mkdir -p $(@D)
+	$(TOOL_LD) $(LDFLAGS) -T loader/flash.ld -o $@ $(filter %.o,$^)
+
+FSROOT_FILES += $(FSROOT)/FLASH.EXE
+$(FSROOT)/FLASH.EXE: $(BIN_DIR)/flash.bin

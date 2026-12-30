@@ -744,10 +744,13 @@ pm_entry:
     mov ss, ax
     mov fs, ax
     mov gs, ax
-    mov esp, 0xa0000
+    ; Keep the downward-growing LOADER stack below the BIOS EBDA.
+    mov esp, 0x80000
 
     mov dword [TB_VEC], tramp_int10
     mov dword [TB_DISK_VEC], tramp_disk_read
+    mov dword [TRAMP_BLK + 0x38], tramp_disk_write
+    mov dword [TRAMP_BLK + 0x3c], 0x31575242
 
     jmp 0x10000
 
@@ -758,6 +761,14 @@ tramp_int10:
     pushad
     cli
     mov byte [TB_KIND], 0
+    jmp tramp_enter
+
+; Boot-only writes use AH=43h with AL=0 and the same single-sector DAP.
+tramp_disk_write:
+    pushfd
+    pushad
+    cli
+    mov byte [TB_KIND], 2
     jmp tramp_enter
 
 ; 固定调用 INT 13h/AH=42h: loader 填好 0x90F0 的 DAP。
@@ -811,8 +822,8 @@ tramp_enter:
     mov ss, ax
     mov sp, TRAMP_STACK_TOP
 
-    cmp byte [TB_KIND], 1
-    je .disk
+    cmp byte [TB_KIND], 0
+    jne .disk
 
     mov ax, [TB_ES]
     push ax
@@ -836,6 +847,10 @@ tramp_enter:
     mov si, dap_buffer             ; DS=0, DS:SI 指向 DAP
     mov dl, [BOOT_DRIVE]           ; BIOS 启动盘号, 不假定为 80h
     mov ax, 0x4200
+    cmp byte [TB_KIND], 2
+    jne .disk_call
+    mov ah, 0x43
+.disk_call:
     cld
     sti
     int 0x13

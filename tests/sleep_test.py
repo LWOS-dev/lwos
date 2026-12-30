@@ -76,7 +76,8 @@ def check(machine):
                 raise AssertionError('probe timeout')
             qmp('qmp_capabilities')
             task = rm['task']+168
-            wait_for(lambda: word(task+28)!=0)
+            # Before RESMAN clears BSS, firmware bytes may look like a nonzero base.
+            wait_for(lambda: word(rm['keyboard_owner']) == 1 and word(task+4) in (2, 3, 4))
             base=word(task+28)
             result=base+probe['results']
             wait_for(lambda: word(result)==1 and word(task+4)==4)

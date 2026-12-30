@@ -25,4 +25,5 @@ typedef struct __attribute__((packed)) _BOOT_DISK_DAP {
  */
 int boot_disk_read(QWORD lba, DWORD count, PVOID destination);
 
+int boot_disk_write_sector(QWORD lba, PVOID source);
 #endif

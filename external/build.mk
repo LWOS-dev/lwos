@@ -154,3 +154,51 @@ test-smce: $(BUILD_DIR)/tests/smce_test $(BUILD_DIR)/tests/smce_file_test
 	$(BUILD_DIR)/tests/smce_file_test
 	python3 -B tests/smce_encoding_test.py
 .PHONY: test-smce
+
+# Run two copies of the IPC probe on a disposable boot image.
+$(BUILD_DIR)/tests/ipc_probe.o: tests/ipc_probe.c $(wildcard lib/include/*.h)
+	@mkdir -p $(@D)
+	$(TOOL_C) $(EXTERNAL_CFLAGS) $(LIB_INC) -c $< -o $@
+
+$(BUILD_DIR)/tests/ipc_probe.elf: $(BUILD_DIR)/tests/ipc_probe.o \
+    $(addprefix $(BUILD_DIR)/lib/app/,app.o fs.o mem.o string.o bitmap.o convert.o) tools/mkexe/lwp.ld
+	$(TOOL_LD) $(LDFLAGS) --emit-relocs -T tools/mkexe/lwp.ld $(filter %.o,$^) $(LIBGCC) -o $@
+
+$(BUILD_DIR)/tests/ipc_probe.exe: $(BUILD_DIR)/tests/ipc_probe.elf $(EXTERNAL_MKEXE)
+	$(EXTERNAL_MKEXE) $< $@
+
+test-ipc: $(IMG) $(BUILD_DIR)/tests/ipc_probe.exe
+	PYTHONPATH=tests python3 -B -c 'from ghost_autoload_test import check; check("pc","ipc"); check("q35","ipc")'
+.PHONY: test-ipc
+
+# Disposable, explicitly marked emulator partition lab. Never overwrite a working disk.
+.PHONY: part-lab
+part-lab: $(IMG)
+	@mkdir -p $(BUILD_DIR)/p04
+	python3 tests/part_lab.py $(IMG) $(BUILD_DIR)/p04/lab.img
+
+# Keep the user's partition changes across Bochs restarts.
+.PHONY: run-part
+run-part: $(BUILD_DIR)/p04/bochsrc $(BUILD_DIR)/p04/lab.img
+	bochs -q -f $(BUILD_DIR)/p04/bochsrc
+
+$(BUILD_DIR)/p04/lab.img: | $(IMG)
+	@mkdir -p $(@D)
+	python3 tests/part_lab.py $(IMG) $@
+
+$(BUILD_DIR)/p04/bochsrc: bochsrc external/build.mk
+	@mkdir -p $(@D)
+	sed -e 's|^ata0-master:.*|ata0-master: type=disk, path="$(BUILD_DIR)/p04/lab.img", mode=flat, cylinders=1024, heads=16, spt=32, sect_size=512|' \
+	    -e 's|^log:.*|log: $(BUILD_DIR)/p04/bochs.log|' $< > $@
+
+# Keep both the single-volume lab and the initialized layout across restarts.
+.PHONY: part-layout run-layout
+part-layout: $(BUILD_DIR)/p04/layout.img
+$(BUILD_DIR)/p04/layout.img: | $(BUILD_DIR)/p04/lab.img
+	python3 tests/part_layout.py $| $@
+
+$(BUILD_DIR)/p04/layout.bochsrc: $(BUILD_DIR)/p04/bochsrc
+	sed 's|/lab.img|/layout.img|;s|/bochs.log|/layout.log|' $< > $@
+
+run-layout: part-layout $(BUILD_DIR)/p04/layout.bochsrc
+	bochs -q -f $(BUILD_DIR)/p04/layout.bochsrc

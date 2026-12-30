@@ -1,10 +1,12 @@
 #include "bootdisk.h"
+#include "flash.h"
 
 _Static_assert(sizeof(BOOT_DISK_DAP) == 16, "BIOS DAP size");
 _Static_assert(__builtin_offsetof(BOOT_DISK_DAP, lba) == 8, "BIOS DAP LBA");
 
-int boot_disk_read(QWORD lba, DWORD count, PVOID destination) {
-    DWORD vector = *(volatile DWORD *)BOOT_DISK_VEC_ADDR;
+static int transfer(QWORD lba, DWORD count, PVOID destination, int write) {
+    if (write && *(volatile DWORD *)FLASH_WRITE_TAG != FLASH_WRITE_READY) return -1;
+    DWORD vector = *(volatile DWORD *)(write ? FLASH_WRITE_VEC : BOOT_DISK_VEC_ADDR);
     QWORD bytes = (QWORD)count * BOOT_DISK_SECTOR_SIZE;
     QWORD begin = (DWORD)destination;
     QWORD end = begin + bytes;
@@ -28,6 +30,10 @@ int boot_disk_read(QWORD lba, DWORD count, PVOID destination) {
             dap->offset = BOOT_DISK_BUFFER;
             dap->segment = 0;
             dap->lba = lba + i;
+            if (write) {
+                PBYTE bounce = (PBYTE)BOOT_DISK_BUFFER;
+                for (DWORD j = 0; j < BOOT_DISK_SECTOR_SIZE; j++) bounce[j] = out[j];
+            }
             ((void (*)(void))vector)();
             WORD flags = *(volatile WORD *)BOOT_DISK_FLAGS_ADDR;
             WORD ax = *(volatile WORD *)BOOT_DISK_AX_ADDR;
@@ -39,10 +45,19 @@ int boot_disk_read(QWORD lba, DWORD count, PVOID destination) {
         }
         if (status)
             return status;
-        PCBYTE source = (PCBYTE)BOOT_DISK_BUFFER;
-        for (DWORD j = 0; j < BOOT_DISK_SECTOR_SIZE; j++)
-            out[j] = source[j];
+        if (!write) {
+            PCBYTE source = (PCBYTE)BOOT_DISK_BUFFER;
+            for (DWORD j = 0; j < BOOT_DISK_SECTOR_SIZE; j++) out[j] = source[j];
+        }
         out += BOOT_DISK_SECTOR_SIZE;
     }
     return 0;
+}
+
+int boot_disk_read(QWORD lba, DWORD count, PVOID destination) {
+    return transfer(lba, count, destination, 0);
+}
+
+int boot_disk_write_sector(QWORD lba, PVOID source) {
+    return transfer(lba, 1, source, 1);
 }

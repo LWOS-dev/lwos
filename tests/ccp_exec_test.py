@@ -2,11 +2,11 @@
 """Real i386 CCP foreground execution; temporary disks only."""
 import json
 import shutil
-import socket
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from part_lab import create
 from sleep_test import ROOT, symbols
 
 
@@ -38,7 +38,8 @@ def check(machine):
         subprocess.run([str(ROOT/'build/tools/mkexe'),'--text',str(child_elf),str(child_exe)],
             check=True,stdout=subprocess.DEVNULL)
         probe=symbols(elf)
-        disk=work/'disk.img';shutil.copyfile(ROOT/'lwcnc.img',disk)
+        disk=work/'disk.img';create(ROOT/'lwcnc.img',disk)
+        with disk.open('rb') as src: boot_area=src.read(2048*512)
         subprocess.run(['mcopy','-o','-i',f'{disk}@@{2048*512}',str(exe),'::/GHOST.EXE'],check=True)
         for source,target in ((ROOT/'bin/resman.bin','RESMAN.BIN'),
                               (ROOT/'bin/external/ccp.exe','CCP.EXE'),
@@ -46,6 +47,7 @@ def check(machine):
                               (child_exe,'ARGTEST.EXE')):
             subprocess.run(['mcopy','-o','-i',f'{disk}@@{2048*512}',str(source),'::/'+target],check=True)
         tool_dir=work/'BIN';tool_dir.mkdir()
+        shutil.copyfile(ROOT/'bin/coreutils/part.exe',tool_dir/'PART.EXE')
         shutil.copyfile(ROOT/'bin/coreutils/ls.exe',tool_dir/'LS.EXE')
         shutil.copyfile(ROOT/'bin/coreutils/cat.exe',tool_dir/'CAT.EXE')
         shutil.copyfile(ROOT/'bin/coreutils/sed.exe',tool_dir/'SED.EXE')
@@ -69,24 +71,18 @@ def check(machine):
             subprocess.run(['mcopy','-o','-i',f'{disk}@@{2048*512}',str(fixture),'::/'+name],check=True)
         marker=work/'TESTDIR';marker.mkdir();(marker/'A.TXT').write_bytes(b'test\n')
         subprocess.run(['mcopy','-s','-o','-i',f'{disk}@@{2048*512}',str(marker),'::/'],check=True)
-        sock=work/'qmp.sock'
         guest=subprocess.Popen(['qemu-system-i386','-machine',machine,'-accel','tcg','-m','32',
             '-display','none','-serial','none','-monitor','none','-no-reboot',
             '-drive',f'file={disk},format=raw,if=none,id=disk',
             *(['-device','piix3-ide,id=compat'] if machine=='q35' else []),
             '-device','ide-hd,drive=disk,bus='+('compat.0' if machine=='q35' else 'ide.0'),
-            '-boot','c','-qmp',f'unix:{sock},server=on,wait=off'],
-            stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+            '-boot','c','-nic','none','-qmp','stdio'],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         try:
-            for _ in range(100):
-                if sock.exists():break
-                if guest.poll() is not None:raise RuntimeError(guest.stderr.read().decode())
-                time.sleep(.05)
-            with socket.socket(socket.AF_UNIX) as connection:
-                connection.settimeout(5);connection.connect(str(sock))
-                stream=connection.makefile('rwb');stream.readline()
+            with guest.stdin as commands, guest.stdout as stream:
+                stream.readline()
                 def qmp(command,arguments=None):
-                    stream.write((json.dumps({'execute':command,'arguments':arguments or {}})+'\n').encode());stream.flush()
+                    commands.write((json.dumps({'execute':command,'arguments':arguments or {}})+'\n').encode());commands.flush()
                     while True:
                         reply=json.loads(stream.readline())
                         if 'return' in reply:return reply['return']
@@ -116,6 +112,15 @@ def check(machine):
                     state=word(rm['images']+slot*(image_bytes//32)+28)>>16
                     assert state in (0,4), ('leaked child image',slot,state)
                 qmp('quit');guest.wait(timeout=3)
+                # Deleting an entry must preserve the independent FAT32 volume.
+                with disk.open('rb') as stream:
+                    assert stream.read(len(boot_area))==boot_area
+                    stream.seek(131072*512)
+                    volume=work/'volume.img'
+                    volume.write_bytes(stream.read(64*1024*1024))
+                    assert not any(stream.read())
+                subprocess.run(['fsck.fat','-n',str(volume)],check=True)
+                print(f'PASS: {machine}: CCP history, PART preview/create/format/delete')
                 for name,expected in {'EDOUT.TXT':b'one\nnew new\n',
                                       'NEW.TXT':b'hello ed\n','EMPTY.TXT':b'',
                                       'SEDOUT.TXT':b'alpha 12\n',
