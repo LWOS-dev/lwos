@@ -63,7 +63,7 @@ void dir_list(PFS_VOLUME fs, DWORD cluster) {
     DWORD cur=cluster;
     SFT_T res;
     for (DWORD hops = 0; hops < fs->cluster_count; hops++) {
-        int entries = 16;
+        int entries = 16*fs->sectors_per_cluster;
         for (int i = 0; i < entries; i++) {
             int status = fat_read_fte(fs, cur, i, &res);
             if (status == FS_ENTRY_END || status < 0)

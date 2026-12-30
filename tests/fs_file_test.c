@@ -36,7 +36,7 @@ int main(void) {
     CHECK(fs_file_open(&fs,"/SUB",&f)==FS_ERR_IS_DIR && !f.opened);
     CHECK(fs_file_open(&fs,"/MISSING",&f)==FS_ERR_NOT_FOUND);
     CHECK(fs_file_open(&fs,"/SUB/MISSING",&f)==FS_ERR_NOT_FOUND);
-    CHECK(fs_file_open(&fs,"/TOOLONGNAME",&f)==FS_PATH_ERROR);
+    CHECK(fs_file_open(&fs,"/TOOLONGNAME",&f)==FS_ERR_NOT_FOUND);
     CHECK(fs_file_open(&fs,"/BAD.BIN",&f)==FS_ERR_FORMAT);
     CHECK(fs_file_open(&fs,"/FILE.BIN",&f)==0 && f.opened);
     CHECK(fs_file_open(&fs,"/EMPTY.TXT",&f)==FS_ERR_BAD_HANDLE && f.length==1300);

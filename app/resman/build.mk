@@ -3,6 +3,8 @@ RM_DIR := app/resman
 RM_ELF := $(BIN_DIR)/resman.elf
 RM_BIN := $(BIN_DIR)/resman.bin
 RM_OBJS := $(BUILD_DIR)/$(RM_DIR)/head.o \
+           $(BUILD_DIR)/$(RM_DIR)/tty.o \
+           $(BUILD_DIR)/$(RM_DIR)/device.o \
            $(BUILD_DIR)/$(RM_DIR)/resman.o \
            $(BUILD_DIR)/$(RM_DIR)/autoload.o \
            $(BUILD_DIR)/$(RM_DIR)/task.o \
@@ -57,3 +59,71 @@ test-window-event: $(BUILD_DIR)/tests/window_event_test
 test-ghost-restart: $(IMG)
 	python3 -B tests/ghost_restart_test.py
 .PHONY: test-ghost-restart
+
+.PHONY: test-device
+test-device: $(BUILD_DIR)/tests/device_test
+	$<
+$(BUILD_DIR)/tests/device_test: tests/device_test.c app/resman/src/device.c \
+    $(wildcard lib/include/*.h) $(wildcard app/resman/include/*.h)
+	@mkdir -p $(@D)
+	$(TOOL_C) -std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -fno-builtin $(LIB_INC) $(filter %.c,$^) -o $@
+
+.PHONY: test-tty test-tty-screen
+test-tty: $(BUILD_DIR)/tests/tty_test
+	$<
+$(BUILD_DIR)/tests/tty_test: tests/tty_test.c app/resman/src/tty.c \
+    $(wildcard lib/include/*.h) $(wildcard app/resman/include/*.h)
+	@mkdir -p $(@D)
+	$(TOOL_C) -std=gnu11 -Wall -Wextra -Werror -fno-builtin $(LIB_INC) $(filter %.c,$^) -o $@
+test-tty-screen: tty-image
+	python3 -B tests/tty_screen_test.py
+
+# Isolated boot profile for the fullscreen console. Keep the default host intact.
+TTY_BOOT_OBJS := $(subst /autoload.o,/autoload-tty.o,$(RM_OBJS))
+$(BUILD_DIR)/$(RM_DIR)/autoload-tty.o: $(RM_DIR)/src/autoload.c $(RM_DIR)/build.mk
+	@mkdir -p $(@D)
+	$(TOOL_C) $(CFLAGS_KERN) $(LIB_INC) -I$(RM_DIR)/include -DRM_BOOT_HOST='"TTY.EXE"' -c $< -o $@
+
+$(BIN_DIR)/resman-tty.elf: $(TTY_BOOT_OBJS) $(RM_LIB_OBJS) $(RM_DIR)/resman.ld
+	$(TOOL_LD) $(LDFLAGS) -T $(RM_DIR)/resman.ld -o $@ $(TTY_BOOT_OBJS) $(RM_LIB_OBJS)
+
+# Single-volume TTY system shared by the release and P04 experiment.
+$(BUILD_DIR)/tty/system.img: $(IMG) $(BIN_DIR)/resman-tty.bin $(RM_DIR)/build.mk
+	@mkdir -p $(@D)
+	cp $(IMG) $@.tmp
+	mdel -i $@.tmp@@$$(( $(PART_LBA) * 512 )) ::/GHOST.EXE
+	$(MCOPY) -o -i $@.tmp@@$$(( $(PART_LBA) * 512 )) $(BIN_DIR)/resman-tty.bin ::/RESMAN.BIN
+	mv $@.tmp $@
+
+$(BUILD_DIR)/tty/tty.img: $(BUILD_DIR)/tty/system.img tests/part_lab.py tests/part_layout.py
+	python3 -B tests/part_layout.py --from-system $< $@
+
+# The physical disk release boots directly into TTY0 without flash maintenance.
+RELEASE_DIR := $(BUILD_DIR)/release
+RELEASE_IMG := $(RELEASE_DIR)/lwcnc-tty.img
+.PHONY: release test-release
+release: $(RELEASE_IMG) lwcon
+	cp $(FSROOT)/BIN/PART.EXE $(RELEASE_DIR)/PART.EXE
+	cd $(RELEASE_DIR) && sha256sum $(notdir $(RELEASE_IMG)) PART.EXE > SHA256SUMS
+
+$(RELEASE_IMG): $(BUILD_DIR)/tty/system.img loader/boot.ini $(RM_DIR)/build.mk
+	@mkdir -p $(@D)
+	cp $< $@.tmp
+	sed '/^FLASH maintenance$$/d; /^\[F\]$$/d' loader/boot.ini > $(RELEASE_DIR)/BOOT.INI
+	$(MCOPY) -o -i $@.tmp@@$$(( $(PART_LBA) * 512 )) $(RELEASE_DIR)/BOOT.INI ::/BOOT.INI
+	mdel -i $@.tmp@@$$(( $(PART_LBA) * 512 )) ::/FLASH.EXE
+	mdir -i $@.tmp@@$$(( $(PART_LBA) * 512 )) ::/BIN/NETRECV.EXE ::/BIN/DEV.EXE ::/BIN/LSPCI.EXE
+	mv $@.tmp $@
+
+test-release: release test-lwcon test-net-init
+	python3 -B tests/tty_screen_test.py --release
+
+$(BUILD_DIR)/tty/bochsrc: bochsrc $(RM_DIR)/build.mk
+	@mkdir -p $(@D)
+	sed -e 's|^ata0-master:.*|ata0-master: type=disk, path="$(BUILD_DIR)/tty/tty.img", mode=flat, cylinders=1024, heads=16, spt=32, sect_size=512|' \
+	    -e 's|^log:.*|log: $(BUILD_DIR)/tty/bochs.log|' $< > $@
+
+.PHONY: tty-image run-tty
+tty-image: $(BUILD_DIR)/tty/tty.img $(BUILD_DIR)/tty/bochsrc
+run-tty: tty-image
+	bochs -q -f $(BUILD_DIR)/tty/bochsrc

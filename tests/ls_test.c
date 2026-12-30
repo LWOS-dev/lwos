@@ -64,6 +64,13 @@ int fat_read_fte(PFS_VOLUME fs,DWORD cluster,int index,PSFT_T out) {
     if (cluster==7)return FS_ENTRY_END;
     return FS_ENTRY_SKIP; /* Deleted, LFN and volume entries are skipped. */
 }
+int fs_display_name(PFS_VOLUME fs,DWORD dir,DWORD index,const SFT_T *entry,PSTR name) {
+    (void)fs;(void)dir;(void)index;
+    if (!strncmp(entry->name,"README",6))strcpy(name,"README.TXT");
+    else if (!strncmp(entry->name,"RES",3))strcpy(name,"RES");
+    else strcpy(name,"LONGNAME.BIN");
+    return 0;
+}
 int next_cluster(PFS_VOLUME fs,DWORD current,PDWORD next) {
     (void)fs;
     next_calls++;

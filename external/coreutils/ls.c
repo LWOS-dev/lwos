@@ -20,27 +20,19 @@ static int dir_list(int long_format) {
     if (rc)return rc;
     if (!(directory.attr & 0x10))return FS_ERR_ARGUMENT;
 
-    DWORD current=directory.cluster;
+    DWORD current=directory.cluster,index=0;
     for (DWORD hops=0;hops<volume.cluster_count;hops++) {
         int entries=volume.sectors_per_cluster*16;
-        for (int i=0;i<entries;i++) {
+        for (int i=0;i<entries;i++,index++) {
             SFT_T entry;
             rc=fat_read_fte(&volume,current,i,&entry);
             if (rc==FS_ENTRY_END)return 0;
             if (rc<0)return rc;
             if (rc!=FS_ENTRY_VALID)continue;
 
-            /* FAT stores space-padded name/ext fields, without a dot. */
-            char name[13];
-            int base=8, ext=3, n=0;
-            while (base && entry.name[base-1]==' ')base--;
-            while (ext && entry.name[8+ext-1]==' ')ext--;
-            for (int j=0;j<base;j++)name[n++]=entry.name[j];
-            if (ext) {
-                name[n++]='.';
-                for (int j=0;j<ext;j++)name[n++]=entry.name[8+j];
-            }
-            name[n]=0;
+            char name[256];
+            rc=fs_display_name(&volume,directory.cluster,index,&entry,name);
+            if (rc)return rc;
             int written=long_format
                 ? printf("%-12s %s\n",name,(entry.attr&0x10)?"<DIR>":"")
                 : printf("%s\n",name);

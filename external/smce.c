@@ -16,7 +16,7 @@ SMCE — Symbolic Machine Code Editor
 
 FS_VOLUME volume={0};
 FS_FILE file={0};
-FS_FILE output={0};
+FS_REPLACE output={0};
 BYTE buffer[512];
 DWORD fpos,fcount;
 
@@ -384,11 +384,7 @@ int main(int argc, char** argv) {
     if (rc<0)goto done;
     rc=fs_file_seek(&file,0,FS_SEEK_SET);
     if (rc)goto done;
-    rc=fs_touch(&volume,output_path);
-    if (rc)goto done;
-    rc=fs_file_open(&volume,output_path,&output);
-    if (rc)goto done;
-    rc=fs_file_truncate(&output);
+    rc=fs_replace_begin_parents(&volume,output_path,&output);
     if (rc)goto done;
 
     linenum=0;
@@ -406,7 +402,7 @@ int main(int argc, char** argv) {
         DWORD remaining=e.size;
         while (remaining) {
             DWORD written=0,n=remaining>sizeof(e.bytes) ? sizeof(e.bytes) : remaining;
-            rc=fs_file_write(&output,e.bytes,n,&written);
+            rc=fs_file_write(&output.file,e.bytes,n,&written);
             if (rc || written!=n) {
                 if (!rc)rc=FS_ERR_IO;
                 goto done;
@@ -428,7 +424,7 @@ int main(int argc, char** argv) {
     }
 
 done:
-    fs_file_close(&output);
+    if (output.file.opened)rc=fs_replace_finish(&output,rc);
     fs_file_close(&file);
     return rc;
 }

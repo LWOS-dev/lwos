@@ -53,6 +53,14 @@ int fs_file_open(PFS_VOLUME v,PCSTR p,PFS_FILE f) {
     return exists ? 0 : FS_ERR_NOT_FOUND;
 }
 int fs_touch(PFS_VOLUME v,PCSTR p) {(void)v;(void)p;exists=1;file_length=0;return 0;}
+int fs_replace_begin_parents(PFS_VOLUME v,PCSTR p,FS_REPLACE *tx) {
+    (void)v;(void)p;tx->file.opened=1;file_pos=0;return 0;
+}
+int fs_replace_finish(FS_REPLACE *tx,int rc) {
+    tx->file.opened=0;
+    if (rc || fail_close)return FS_ERR_IO;
+    exists=1;file_length=file_pos;return 0;
+}
 int fs_file_size(PFS_FILE f,PDWORD n) {(void)f;*n=file_length;return 0;}
 int fs_file_truncate(PFS_FILE f) {(void)f;file_pos=file_length=0;return 0;}
 int fs_file_read(PFS_FILE f,PVOID out,DWORD capacity,PDWORD n) {

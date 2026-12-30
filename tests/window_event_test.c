@@ -13,8 +13,13 @@ int resman_keyboard_set_owner(DWORD id) {
     keyboard_owner=id;
     return RM_OK;
 }
+void resman_input_release(DWORD id) {
+    assert(keyboard_owner==id);
+    keyboard_owner=0;
+}
 PVOID *lw_abi_base;
 const PVOID lw_rm[LW_RM_SLOT_COUNT]={0};
+int resman_tty_owns(DWORD token) { (void)token; return 0; }
 int image_call(DWORD entry,DWORD stack_top,PCLW_ENV env) {
     assert(entry==0x1000 && stack_top==0x4000);
     assert(env->vi.window_id==71 && env->argc==1);
@@ -132,7 +137,10 @@ int main(void) {
     current_task=&task[2];
     assert(resman_window_poll(71,&out)==RM_ERR_NOT_READY);
     assert(resman_window_poll(72,&out)==1);
+    current_task=&task[2]; assert(resman_text_host(0)==RM_ERR_NOT_READY);
+    assert(keyboard_owner==1);
     current_task=&task[1]; assert(resman_text_host(0)==RM_OK);
+    assert(keyboard_owner==0);
     assert(resman_window_send(72,&in)==RM_ERR_NOT_READY);
     current_task=&task[2];
     assert(resman_text_host(1)==RM_OK && keyboard_owner==2);

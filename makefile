@@ -183,13 +183,13 @@ test-fs-file: $(FS_FILE_TEST)
 	$(FS_FILE_TEST)
 
 FS_WRITE_TEST = $(BUILD_DIR)/tests/fs_write_test
-$(FS_WRITE_TEST): tests/fs_write_test.c lib/src/fs.c lib/src/mem.c lib/src/string.c \
+$(FS_WRITE_TEST): tests/fs_write_test.c lib/src/fs.c lib/src/fs_check.c lib/src/mem.c lib/src/string.c \
     lib/include/fs.h lib/include/mem.h lib/include/string.h \
     lib/include/stdint.h lib/include/dev/blockdev.h
 	@mkdir -p $(@D)
 	gcc -std=gnu11 -fno-builtin -ffunction-sections -fdata-sections \
 	    -Wl,--gc-sections -Wall -Wextra -Ilib/include \
-	    tests/fs_write_test.c lib/src/fs.c lib/src/mem.c lib/src/string.c -o $@
+	    tests/fs_write_test.c lib/src/fs.c lib/src/fs_check.c lib/src/mem.c lib/src/string.c -o $@
 
 test-fs-write: $(FS_WRITE_TEST)
 	$(FS_WRITE_TEST)
@@ -241,3 +241,11 @@ $(ALLOC_TEST): tests/alloc_test.c lib/src/mem.c lib/src/bitmap.c lib/include/mem
 test-alloc: $(ALLOC_TEST)
 	$<
 .PHONY: test-alloc
+
+.PHONY: test-fs-volume
+test-fs-volume: $(BUILD_DIR)/tests/fs_volume_test
+	python3 -B tests/fs_volume_test.py
+
+$(BUILD_DIR)/tests/fs_volume_test: tests/fs_volume_test.c lib/src/fs.c lib/src/fs_check.c lib/src/mem.c lib/src/string.c lib/include/fs.h
+	@mkdir -p $(@D)
+	gcc -std=gnu11 -fno-builtin -ffunction-sections -fdata-sections -Wl,--gc-sections $(LIB_INC) $(filter %.c,$^) -o $@

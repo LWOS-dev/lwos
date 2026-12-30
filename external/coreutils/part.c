@@ -1,4 +1,4 @@
-/* P04: single-device QEMU laboratory, 512-byte sectors, four primary slots. */
+/* Read-only primary MBR listing. Changes require the exact P04 lab layout. */
 #include "abi.h"
 #include "crt.h"
 #include "fs.h"
@@ -59,19 +59,37 @@ static int valid(void) {
     }
     return 1;
 }
-static int list(void) {
-    printf("P04 sectors=%u bytes/sector=512 id=%x\n",END,get32(original+440));
+static void volume_label(char label[12]) {
+    memcpy(label,buf+71,11);
+    label[11]=0;
+    for (int i=10;i>=0 && label[i]==' ';i--) label[i]=0;
+}
+
+static int list(int lab) {
+    if (original[510]!=0x55 || original[511]!=0xaa) return fail("invalid MBR signature");
+    printf("%s sectors=%llu bytes/sector=512 id=%x\n",
+           lab?"P04":"MBR",disk->sectors,get32(original+440));
     printf("slot active type start end(exclusive) sectors\n");
     for (int i=0;i<4;i++) {
         MBR_T *e=&entries[i];
         if (empty(e)) { printf("%u free\n",i+1); continue; }
-        printf("%u %s %x %u %u %u\n",i+1,e->flag?"*":"-",e->series,
-               e->lba,e->lba+e->lba_count,e->lba_count);
+        QWORD end=(QWORD)e->lba+e->lba_count;
+        printf("%u %s %x %u %llu %u\n",i+1,e->flag?"*":"-",e->series,
+               e->lba,end,e->lba_count);
+        if (!e->lba || !e->lba_count || end>disk->sectors) {
+            printf("  invalid partition range\n");
+            continue;
+        }
+        if (e->series!=0x0b && e->series!=0x0c) continue;
         if (disk->read(disk,e->lba,1,buf)) return fail("BPB read failed");
-        if (buf[510]==0x55 && buf[511]==0xaa && buf[12]==2 && !buf[11] && buf[13])
-            printf("  BPB hidden=%u sectors=%u spc=%u\n",get32(buf+28),get32(buf+32),buf[13]);
-        else printf("  no FAT32 BPB\n");
+        if (buf[510]==0x55 && buf[511]==0xaa && buf[12]==2 && !buf[11] && buf[13]) {
+            char label[12];
+            volume_label(label);
+            printf("  BPB hidden=%u sectors=%u spc=%u label=%s\n",
+                   get32(buf+28),get32(buf+32),buf[13],label);
+        } else printf("  no FAT32 BPB\n");
     }
+    if (!lab) return 0;
     DWORD pos=FIRST;
     while (pos<END) {
         DWORD next=END, after=END;
@@ -127,9 +145,8 @@ static int check_volume(DWORD slot) {
         volume.fat_base_lba!=e->lba+32 || buf[50]!=6 || buf[51] ||
         disk->read(disk,e->lba+6,1,verify) || !equal(buf,verify,512))
         return fail("invalid volume or backup BPB");
-    char label[12]={0};
-    memcpy(label,buf+71,11);
-    for (int i=10;i>=0 && label[i]==' ';i--) label[i]=0;
+    char label[12];
+    volume_label(label);
     if (disk->read(disk,volume.fsinfo_lba,1,buf) ||
         get32(buf)!=0x41615252 || get32(buf+484)!=0x61417272 ||
         get32(buf+508)!=0xaa550000) return fail("invalid FSInfo");
@@ -201,12 +218,13 @@ int main(int argc,char **argv) {
         return 1;
     }
     if (lw_blk_count()!=1 || !(disk=lw_blk_get(0)) || disk->sector_size!=512 ||
-        disk->sectors!=END || !disk->read || disk->read(disk,0,1,original) ||
-        !equal(original+440,(PCBYTE)"P04L",4))
-        return fail("requires P04 marked lab image");
+        !disk->read || disk->read(disk,0,1,original))
+        return fail("requires one readable 512-byte-sector disk");
     memcpy(entries,original+TABLE,64);
+    int lab=disk->sectors==END && equal(original+440,(PCBYTE)"P04L",4);
+    if (argc==2) return list(lab && valid());
+    if (!lab) return fail("requires P04 marked lab image");
     if (!valid()) return fail("unexpected layout or BPB");
-    if (argc==2) return list();
     DWORD slot=number(argv[2]);
     if (slot<2 || slot>4) return fail("use slot 2-4");
     MBR_T *e=&entries[slot-1];

@@ -3,6 +3,8 @@
 
 #include "stdint.h"
 #include "keys.h"
+#include "hid.h"
+#include "tty.h"
 #include "window.h"
 
 #define LW_RM_BASE 0x00180000u
@@ -74,6 +76,8 @@ enum {
     LW_RM_SLOT_IPC_ENDPOINT,
     LW_RM_SLOT_IPC_SEND,
     LW_RM_SLOT_IPC_RECV,
+    LW_RM_SLOT_DEVICE,
+    LW_RM_SLOT_TTY,
     LW_RM_SLOT_COUNT
 };
 
@@ -95,15 +99,25 @@ enum {
     LW_VI_LEGACY=0,
     LW_VI_NONE,
     LW_VI_TEXT,
-    LW_VI_GFX
+    LW_VI_GFX,
+    LW_VI_TTY
 };
+
+/* Borrowed only for synchronous calls on the attached task's stack. */
+typedef struct {
+    int (*readkey)(void);
+    int (*put)(BYTE ch, BYTE attr);
+    DWORD (*cursor)(void);
+    int (*move)(DWORD x, DWORD y);
+    DWORD cols, rows;
+} LW_TTY_CONSOLE;
 
 typedef struct _LW_VI {
     DWORD size;
     DWORD mode;
-    DWORD window_id;
+    union { DWORD window_id, tty_handle; };
     PLW_BUF_WIN win;
-    PLW_BUF_TXT txt;
+    union { PLW_BUF_TXT txt; const LW_TTY_CONSOLE *tty; };
 } LW_VI, *PLW_VI;
 
 /* C0: copied under the resman lock; no borrowed pointers escape to GHOST. */
@@ -135,7 +149,7 @@ typedef int (*LWP_ENTRY)(PCLW_ENV env);
 
 typedef struct _RM_IMAGE RM_IMAGE, *PRM_IMAGE;
 
-typedef struct _RM_MOUSE_POS { int x, y; } RM_MOUSE_POS;
+typedef LW_HID_POSITION RM_MOUSE_POS;
 /* Input belongs to the keyboard owner. Poll returns VK_NONE when empty,
  * keyboard codes or mouse VK_*BUTTON (release: VK_KEYUP | button).
  * Position is in pixels, origin top-left, clamped to framebuffer bounds.
@@ -152,6 +166,17 @@ extern PVOID *rm_base;
 int rm_attach(PVOID base);
 
 #define RM_CALL(slot, type) ((type)rm_base[slot])
+/* v2: immutable PCI discovery records, optional live switch snapshot.
+ * 1 record, 0 end, negative RM_* on error. No provider pointers escape. */
+typedef struct {
+    DWORD pci_id, subsystem, class_rev;
+    BYTE bus, dev, fn, header;
+    WORD command;
+    BYTE power, online; /* 0xff = PM unavailable, online = identity still matches */
+} RM_PCI_DEVICE;
+#define rm_device RM_CALL(LW_RM_SLOT_DEVICE, int (*)(DWORD, int, RM_PCI_DEVICE *))
+
+#define rm_tty ((const TTY_OPS *)rm_base[LW_RM_SLOT_TTY])
 #define rm_version              RM_CALL(LW_RM_SLOT_VERSION,         DWORD (*)(void))
 /* Page-granular, uninitialized memory. size > 0; align=0 or power-of-two
  * <=4096. NULL on failure. tag is recorded for diagnostics, not an owner ID.

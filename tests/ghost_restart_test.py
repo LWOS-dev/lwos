@@ -88,7 +88,14 @@ def check(machine):
                     # Desktop has no focused window, so Esc exits GHOST itself.
                     key('esc')
                     wait_for(lambda: state(owner) == 5 and word(rm['keyboard_owner']) == 0)
-                    wait_for(lambda: word(rm['input_enabled']) == 0 and state(0) == 4)
+                    wait_for(lambda: state(0) == 4)
+                    assert word(rm['input_enabled']) == 1
+                    # Input hardware stays live even when no GUI task exists.
+                    x = word(rm['position'])
+                    qmp('input-send-event', {'events': [
+                        {'type': 'rel', 'data': {'axis': 'x', 'value': 5}}]})
+                    wait_for(lambda: word(rm['position']) == x+5)
+                    assert word(rm['keyboard_owner']) == 0
                     if cycle == 0:
                         key('a')  # Monitor's boot alarm.
                         wait_for(lambda: 'FILE EXPLORER' in screen())

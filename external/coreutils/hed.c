@@ -80,27 +80,19 @@ static int load(HED *e,const char *name) {
     return 0;
 }
 static int save(HED *e,const char *name) {
-    char resolved[256];FS_VOLUME volume={0};FS_FILE file={0};
+    char resolved[256];FS_VOLUME volume={0};FS_REPLACE update={0};
     int rc=path(*name ? name : e->name,resolved);
     if (!rc)rc=fs_mount(&volume,lw_blk_get(0));
-    if (!rc)rc=fs_file_open(&volume,resolved,&file);
-    if (rc==FS_ERR_NOT_FOUND) {
-        rc=fs_touch(&volume,resolved);
-        if (!rc)rc=fs_file_open(&volume,resolved,&file);
-    }
+    if (!rc)rc=fs_replace_begin_parents(&volume,resolved,&update);
     if (rc)return rc;
-    /* Use the existing FAT API: w is an explicit overwrite, not an atomic
-     * filesystem replacement. On any failure keep the in-memory edits dirty.
-     */
     e->dirty=1;
-    rc=fs_file_truncate(&file);
     DWORD done=0;
     while (!rc && done<e->length) {
-        DWORD n=0;rc=fs_file_write(&file,e->data+done,e->length-done,&n);
+        DWORD n=0;rc=fs_file_write(&update.file,e->data+done,e->length-done,&n);
         if (!rc && (!n || n>e->length-done))rc=FS_ERR_IO;
         if (!rc)done+=n;
     }
-    int close_rc=fs_file_close(&file);if (!rc)rc=close_rc;
+    rc=fs_replace_finish(&update,rc);
     if (rc)return rc;
     strcpy(e->name,resolved);e->dirty=0;
     /* The saved file now represents this snapshot, not the old undo buffer. */

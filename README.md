@@ -82,10 +82,21 @@ LWOS 重视手工编程，也欢迎大家在许可证允许的范围内修改、
 
 ```sh
 make        # 构建 lwcnc.img 和编译命令索引
+make release   # 生成正式 TTY0-CCP 磁盘镜像、校验文件和宿主端 lwcon
+make test-release  # QEMU PC/Q35 验证正式镜像启动及网络收发
 make run    # 构建镜像并用 Bochs 启动
+make run-tty   # Bochs 直接启动全屏 TTY0 和 CCP，不加载 GHOST
 make run-part  # Bochs 分区实验，首次创建 256 MiB 工作盘，后续保留更改
 make run-layout  # Bochs 三区模拟盘，系统卷、DATA、RECOVERY，另留 48 MiB
 ```
+
+正式镜像为 `build/release/lwcnc-tty.img`，采用 MBR 和单个 FAT32 系统卷。写入整盘设备的起点，覆盖前 131040 个扇区，包括原分区表和系统卷。写入前备份原盘并在 `build/release` 中执行 `sha256sum -c SHA256SUMS`。镜像开机进入 TTY0-CCP，未打包 GHOST 和 FLASH，BOOT.INI 不执行刷写。退出 CCP 后返回 MONITOR。
+
+在 CCP 执行 `netrecv -d` 检查网卡，执行 `netrecv /RECEIVED.BIN` 等待接收。宿主端使用 `build/tools/lwcon IFACE put FILE`，将 IFACE 替换为实际网卡名。详见[网络工具说明](external/coreutils/README.md#netrecv通过裸以太网接收文件)。
+
+[TTY0 全屏实验](spec3/P01-ServiceFramework/08-tty0.md) 使用黑底白字无边框的 CCP，输入 `exit` 或在提示符按 Esc 返回 MONITOR。
+
+正式盘可用 `part list` 只读查看主分区和 FAT32 卷标。旧版正式盘可将 `build/release/PART.EXE` 通过 `netrecv /BIN/PART.EXE` 更新。分区写操作仍要求 P04L 标记及实验盘布局。
 
 分区实验可参考 [新建 FAT32 卷操作流程](spec3/P04-PartitionManager/04-volume.md)。
 

@@ -138,17 +138,8 @@ gcc -std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -Wno-int-to-pointe
 `make test-alloc` 检查底层页分配；`python3 tests/task_schedule_test.py` 检查真实
 QEMU 多任务分配、IF 恢复和退出/终止后的回收。
 
-输入 ABI：ghost 创建成功后 resman 调用 `resman_enable_input()`，应用也可用
-`rm_enable_input()` 幂等启用。鼠标初始化失败仍保留键盘输入。
-`rm_getmpoll()` 非阻塞返回键盘 VK 或 `VK_LBUTTON` / `VK_RBUTTON` /
-`VK_MBUTTON`；鼠标释放带 `VK_KEYUP`，空队列为 `VK_NONE`。
-`RM_MOUSE_POS pos; rm_getmpos(&pos)` 获取左上角为原点的像素坐标，并确认移动消息。
-每轮应取完按键、读取位置，然后调用 `rm_input_wait()`；检查和阻塞在关中断
-区间内完成，避免丢失唤醒。输入仅允许当前键盘所有者读取。
-ghost 退出时关闭鼠标，清空事件，把输入交回 monitor。
+## 本地 HID 与图形宿主
 
-从 Monitor 的文件浏览器按 F7 再次启动 Ghost 时，`rm_text_host(1)` 在同一个
-关中断区间内注册宿主并把键盘所有权交给当前任务；Ghost 每次启动都会调用
-`rm_enable_input()`，重新启用退出时关闭的鼠标。该流程不依赖首次自动装载。
-`make test-ghost-restart` 在 QEMU PC/Q35 上各连续检查三次 Esc 退出、F7 重启、
-键盘输入、鼠标移动、PIT 时钟及最终返回 Monitor。
+RESMAN 在装载 GHOST 前初始化键盘与鼠标，向 ABI 绑定常驻输入源。鼠标不可用时保留键盘。GHOST 从 lw_hid_get() 取得接口，按 poll、position、wait 的顺序消费输入。任务归属校验和等待唤醒在 RESMAN 执行。
+
+宿主注销、退出或被终止时交回输入权并清空待投递事件，保持鼠标和 IRQ12 工作。F7 再次启动只需登记宿主。旧 RM 输入槽保留。见 [HID 生命周期与复验](../../spec3/P01-ServiceFramework/07-hid.md)。

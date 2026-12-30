@@ -36,6 +36,13 @@ static void mouse_receive(void)
         if (position.x > max_x) position.x = max_x;
         if (position.y > max_y) position.y = max_y;
         if (event.dx || event.dy) moved = 1;
+        /* Monitor reads keyboard only. Track the physical pointer but never
+         * queue its clicks or wake monitor for motion between GUI sessions. */
+        if (!keyboard_owner) {
+            buttons=event.buttons;
+            moved=0;
+            continue;
+        }
         BYTE changed = buttons ^ event.buttons;
         for (unsigned i=0; i<3; i++) {
             if (!(changed & (1u<<i))) continue;
@@ -207,6 +214,15 @@ int resman_keyboard_init(void) // 初始化键盘 IRQ1
     return 0;
 }
 
+/* A local console may take input from monitor, never from another host. */
+int resman_input_claim(DWORD id) {
+    DWORD flags=lock();
+    int rc=keyboard_owner && keyboard_owner!=id ? RM_ERR_NOT_READY :
+        (keyboard_owner==id ? RM_OK : resman_keyboard_set_owner(id));
+    unlock(flags);
+    return rc;
+}
+
 int resman_keyboard_set_owner(DWORD id) {
     DWORD flags=lock();
     int rc=RM_ERR_ARGUMENT;
@@ -221,18 +237,14 @@ done:
     return rc;
 }
 
-/* Exit/kill call this with IRQs masked, before a task ID can be reused. */
-void resman_keyboard_task_gone(DWORD id)
+/* Explicit host detach, task exit and kill share an idempotent release. */
+void resman_input_release(DWORD id)
 {
     DWORD flags = lock();
     if (keyboard_owner == id) {
-        if (input_enabled) {
-            pic_irq_set(12,0);
-            mouse_shutdown();
-            input_enabled=0;
-        }
+        /* Only the consumer is gone. Keep IRQ12 and PS/2 state alive. */
         mouse_tail=mouse_head;
-        moved=buttons=0;
+        moved=0;
         keyboard_owner = 0;
         /* Drop keys intended for the old UI. Wake monitor even without data:
          * its boot wait is for ownership, not for a key to consume. */

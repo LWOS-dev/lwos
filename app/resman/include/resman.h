@@ -32,10 +32,16 @@ struct _RM_IMAGE {
 extern const PVOID lw_rm[LW_RM_SLOT_COUNT];
 
 int resman_main(PVOID *abi);
-int resman_autoload_ghost(void);
+int resman_autoload_host(void);
 
 int resman_init(void);
 DWORD resman_version(void);
+extern const TTY_OPS resman_tty;
+int resman_tty_owns(DWORD token);
+void resman_tty_init(void);
+void resman_tty_task_gone(DWORD id);
+void resman_device_init(void);
+int resman_device(DWORD index, int status, RM_PCI_DEVICE *out);
 int resman_sleep(DWORD milliseconds);
 
 PVOID resman_alloc(DWORD size, DWORD align, DWORD tag);
@@ -45,6 +51,7 @@ void resman_alloc_reap(DWORD owner);
 
 void resman_text_task_gone(DWORD id);
 int resman_text_host(int enable);
+int resman_text_bind(PRM_IMAGE image);
 int resman_text_available(void);
 int resman_text_snapshot(DWORD slot, RM_TEXT_SNAPSHOT *out);
 int resman_text_snapshot_caption(DWORD slot, RM_TEXT_SNAPSHOT *out);

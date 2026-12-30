@@ -33,11 +33,18 @@ int resman_main(PVOID *abi)
         if (task_idle_init()!=RM_OK)return RM_ERR_NOT_READY;
         if (resman_keyboard_init())return RM_ERR_NOT_READY;
         if (resman_pit_init())return RM_ERR_NOT_READY;
-        initialized = 1;
-        /* Failure is nonfatal: retain monitor input and its text UI. */
-
-        if (resman_autoload_ghost()==RM_OK && resman_enable_input()!=RM_OK)
+        resman_device_init();
+        static const LW_HID_SOURCE input={
+            resman_getmpoll, resman_getmpos, resman_input_wait
+        };
+        if (resman_enable_input()!=RM_OK)
             lw_puts("MOUSE INPUT UNAVAILABLE\n\r");
+        if (!LW_HAS_HID() || lw_hid_bind(&input))
+            lw_puts("HID ABI UNAVAILABLE\n\r");
+        resman_tty_init();
+        initialized = 1;
+        /* Autoload failure leaves the input service running for monitor. */
+        resman_autoload_host();
     }
 
     lw_setcur(0);
@@ -52,5 +59,5 @@ int resman_main(PVOID *abi)
 
 DWORD resman_version(void)
 {
-    return 1;
+    return 4;
 }

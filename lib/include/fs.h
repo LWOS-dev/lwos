@@ -48,9 +48,10 @@ typedef struct _FS_VOLUME {
     PBLKDEV device;
     DWORD fat_lba, data_lba, root_cluster, cluster_count;
     DWORD fat_base_lba, fat_sectors;
+    DWORD boot_lba, backup_lba;
     DWORD fsinfo_lba; /* 0 表示无可用 FSInfo 扇区。 */
     BYTE fat_count, fat_mirrored;
-    DWORD cluster_hint; // last idle
+    DWORD cluster_hint; /* next allocation search start */
     BYTE sectors_per_cluster;
     int mounted;
     BYTE buffer[512];
@@ -89,6 +90,8 @@ int fs_mount_partition(PFS_VOLUME fs, PBLKDEV device, DWORD slot);
 int fs_lookup(PFS_VOLUME fs, PCSTR path, PSFT_T out);
 int resolve_path(PFS_VOLUME fs, PCSTR path, PDWORD cluster);
 /* 返回 END / VALID / SKIP 或负错误码。 */
+/* name needs 256 bytes. index is relative to the directory head. */
+int fs_display_name(PFS_VOLUME fs,DWORD dir,DWORD index,const SFT_T *entry,PSTR name);
 int fat_read_fte(PFS_VOLUME fs, DWORD dir_cluster, int index, PSFT_T out);
 /* is_dir: 0 文件, 1 目录, -1 任意; 返回 VALID / END 或负错误码。 */
 int dir_find(
@@ -101,12 +104,12 @@ int dir_find(
 
 int next_cluster(PFS_VOLUME fs, DWORD current, PDWORD next);
 
-/* 以下为已实现的文件句柄接口（SPC=1）。
+/* 以下为已实现的文件句柄接口。
  * 除特别注明外, 返回 0 表示成功, 负值表示 FS_* 错误码。
  * 所有输出参数均必填; 失败时保持原值, read/write 的实际字节数除外。
  */
 
-/* 按 fs_lookup 的路径规则打开普通文件 (当前仅支持 8.3 短文件名)。
+/* 按 fs_lookup 的路径规则打开普通文件 (支持 8.3 短名和最长 255 字节的 UTF-8 文件名)。
  * file 必须处于关闭状态; 失败保持关闭, 重复打开返回 BAD_HANDLE。
  * 路径不存在返回 NOT_FOUND, 目录返回 IS_DIR; 空文件允许打开。
  */
@@ -114,6 +117,20 @@ int fs_file_open(PFS_VOLUME fs, PCSTR path, PFS_FILE file);
 
 /* 清空句柄, 不释放调用方内存; 对已关闭的句柄重复关闭仍返回成功。 */
 int fs_file_close(PFS_FILE file);
+
+/* Staged replacement. The caller serializes mutations on the volume.
+ * Finish exactly once, passing the result of writing/validating the file.
+ * A failed write leaves the original directory entry intact. */
+typedef struct {
+    FS_FILE file;
+    SFT_T original;
+    FEP_T target;
+    DWORD parent;
+    CHAR name[256], temporary[12];
+} FS_REPLACE;
+int fs_replace_begin(PFS_VOLUME fs, PCSTR path, FS_REPLACE *replace);
+int fs_replace_begin_parents(PFS_VOLUME fs, PCSTR path, FS_REPLACE *replace);
+int fs_replace_finish(FS_REPLACE *replace, int result);
 
 /* 从当前位置读取最多 count 字节, 通过 read_count 返回实际读取量。
  * 到达 EOF 返回成功且读取量为 0; count 为 0 时 buffer 可以为空。
@@ -126,7 +143,7 @@ int fs_file_read(
     DWORD count, 
     PDWORD read_count
 );
-/* 从 position 覆盖/追加，不自动截断旧尾部。仅支持 SPC=1。
+/* 从 position 覆盖/追加，不自动截断旧尾部。
  * 无打开模式参数，文件只读属性或设备无写能力时拒绝写入。
  * 每轮数据及目录项同步成功后提交 position/length/written_count。
  * 失败仍返回已提交字节数；失败轮次可能已修改磁盘，不保证回滚。
@@ -155,10 +172,18 @@ int fs_file_eof(PFS_FILE file);
 int raw_read(PFS_VOLUME fs, PVOID buffer, DWORD cluster, DWORD sector_count);
 
 int fs_sync(PFS_VOLUME fs);
+typedef struct {
+    DWORD files, directories, free_clusters, orphan_clusters;
+    DWORD invalid_chains, shared_clusters, wrong_lengths;
+    DWORD fat_mismatches, boot_errors, info_errors;
+} FS_REPORT;
+/* Read-only, with one bit per data cluster. A successful scan may report errors. */
+int fs_check(PFS_VOLUME fs, PBYTE seen, DWORD bytes, FS_REPORT *report);
 /* Stage at the end of the mounted FAT32 volume only. move=0 checks placement only. */
 int fs_stage_tail(PFS_VOLUME fs, PCSTR path, int move, PDWORD start_lba, PDWORD bytes);
 int get_fat(PFS_VOLUME fs, DWORD cluster, PDWORD value);
 int set_fat(PFS_VOLUME fs, DWORD cluster, PCDWORD value);
+int fs_space(PFS_VOLUME fs, PDWORD free_clusters);
 int find_free_cluser(PFS_VOLUME fs, PDWORD cluster);
 int free_clusters(PFS_VOLUME fs, DWORD first_cluster);
 int alloc_clusters(
@@ -195,7 +220,7 @@ int dir_update_entry(
     DWORD first_cluster, 
     DWORD length
 );
-/* 以下接口仅用于 SPC=1 的短文件名普通文件，同一卷必须串行操作。
+/* 以下底层接口用于短文件名普通文件，同一卷必须串行操作。
  * pos 必须来自该目录的查找结果，不能在删除/复用后继续使用。
  * 返回 0 或负错误码；失败保持输出参数不变，但磁盘修改不保证回滚。
  * 更新不调整簇链；删除不释放簇链，且调用者须保证没有关联的 LFN 项。
@@ -209,16 +234,20 @@ int dir_find_free(PFS_VOLUME fs, DWORD dir_cluster, PFEP_T pos);
  */
 int dir_create_entry(PFS_VOLUME fs, DWORD parent_cluster, PCSTR name83,
                      PSFT_T entry, PFEP_T pos);
-/* 创建空文件并递归补齐父目录（8.3，根目录相对路径，不支持 . / ..）。
+/* 创建空文件并递归补齐父目录（根目录相对路径，不支持 . / ..）。
  * 已有普通文件保持不变；末尾为目录/斜杠则报错。不更新时间戳。
  * 成功的新建操作已同步；失败可能保留已创建的父目录，不保证原子回滚。
  */
 int fs_touch(PFS_VOLUME fs, PCSTR path);
-/* 删除短名文件或递归删除目录（SPC=1），拒绝根目录及只读项。
+/* 删除短名文件或递归删除目录，拒绝根目录及只读项。
  * 调用方保证没有打开的关联句柄；成功已同步，失败可能已删除部分内容。
- * 最多支持 64 层目录，不支持带 LFN 项的目录。
+ * 最多支持 64 层目录，校验并清除关联的 LFN 项。
  */
 int fs_remove(PFS_VOLUME fs, PCSTR path);
+int fs_mkdir(PFS_VOLUME fs, PCSTR path);
+int fs_rmdir(PFS_VOLUME fs, PCSTR path);
+int fs_rename(PFS_VOLUME fs, PCSTR source, PCSTR target);
+int fs_set_timestamp(PFS_VOLUME fs, PCSTR path, WORD date, WORD time);
 
 
 #endif

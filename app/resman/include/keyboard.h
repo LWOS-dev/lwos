@@ -14,7 +14,8 @@ extern volatile DWORD kb_recovered;
 void resman_keyboard_poll(void);
 int resman_keyboard_init(void);
 void kb_irq(PISR_FRAME frame);
+int resman_input_claim(DWORD id);
 int resman_keyboard_set_owner(DWORD id);
-void resman_keyboard_task_gone(DWORD id);
+void resman_input_release(DWORD id);
 void resman_keyboard_wait_monitor(void);
 #endif

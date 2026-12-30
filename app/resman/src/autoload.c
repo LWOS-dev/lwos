@@ -3,12 +3,17 @@
 #include "abi.h"
 #include "fs.h"
 
+#ifndef RM_BOOT_HOST
+#define RM_BOOT_HOST "GHOST.EXE"
+#endif
+_Static_assert(sizeof(RM_BOOT_HOST)<=sizeof(task[0].name), "boot host name");
+
 /* Retain the diagnostic after monitor redraws the text screen. */
 int ghost_autoload_result;
 
 /* Boot-only I/O: use the ABI's existing device, never reprobe/reset it while
  * monitor retains its mounted volume. Nothing is shared with the host task. */
-int resman_autoload_ghost(void)
+int resman_autoload_host(void)
 {
     FS_VOLUME volume = {0};
     FS_FILE file = {0};
@@ -23,7 +28,7 @@ int resman_autoload_ghost(void)
     rc = fs_mount(&volume, lw_blk_get(0));
     if (rc) goto done;
     stage = "OPEN";
-    rc = fs_file_open(&volume, "/GHOST.EXE", &file);
+    rc = fs_file_open(&volume, "/" RM_BOOT_HOST, &file);
     if (rc) goto done;
     stage = "SIZE";
     rc = fs_file_size(&file, &length);
@@ -53,7 +58,7 @@ int resman_autoload_ghost(void)
     kfree(buffer);
     buffer = 0;
 
-    rc = resman_image_set_caption(image, "/GHOST.EXE");
+    rc = resman_image_set_caption(image, "/" RM_BOOT_HOST);
     if (rc) goto done;
 
     /* No task may run between publication of READY and input handoff. */
@@ -61,7 +66,7 @@ int resman_autoload_ghost(void)
     stage = "TASK";
     rc = resman_task_create(image, 0, &id);
     if (!rc) {
-        memcpy(task[id].name, "GHOST.EXE", 10);
+        memcpy(task[id].name, RM_BOOT_HOST, sizeof(RM_BOOT_HOST));
         stage = "KEYBOARD";
         rc = resman_keyboard_set_owner(id);
         if (rc) {
@@ -80,7 +85,7 @@ done:
     if (buffer) kfree(buffer);
     if (image) resman_image_unload(image);
     if (rc) {
-        lw_puts("GHOST AUTOLOAD FAILED: ");
+        lw_puts(RM_BOOT_HOST " AUTOLOAD FAILED: ");
         lw_puts(stage);
         lw_puts(" CODE=");
         lw_put_dword((DWORD)rc);

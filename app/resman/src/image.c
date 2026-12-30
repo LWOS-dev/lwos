@@ -12,6 +12,17 @@ static DWORD call_task[RM_MAX_IMAGES];
 void resman_text_task_gone(DWORD id) {
     if (text_host_id==id)text_host_id=0;
 }
+/* Only a background TEXT task needs its own window. Called under the task lock. */
+int resman_text_bind(PRM_IMAGE image) {
+    if (!resman_text_available())return RM_ERR_NOT_READY;
+    PWORD cells=kmalloc(LW_TEXT_COLS*LW_TEXT_LINES*sizeof(WORD));
+    if (!cells || cells==(PWORD)-1 || cells==(PWORD)-2)return RM_ERR_MEMORY;
+    for (DWORD i=0;i<LW_TEXT_COLS*LW_TEXT_LINES;i++)cells[i]=0x0720;
+    image->text=(LW_BUF_TXT){LW_TEXT_COLS,LW_TEXT_LINES,cells,0};
+    if (!++next_window_id)++next_window_id;
+    image->window_id=next_window_id;
+    return RM_OK;
+}
 int resman_text_available(void) {
     return text_host_id && task[text_host_id].state != TASK_FREE &&
         task[text_host_id].state != TASK_DEAD;
@@ -26,6 +37,7 @@ int resman_text_host(int enable) {
             rc=resman_keyboard_set_owner(current_task->id);
             if (rc==RM_OK)text_host_id=current_task->id;
         } else if (!enable && text_host_id==current_task->id) {
+            resman_input_release(current_task->id);
             text_host_id=0;
             rc=RM_OK;
         }
@@ -97,7 +109,7 @@ int resman_image_load(PCVOID file, DWORD file_size, WORD owner, PRM_IMAGE *out) 
     if (visual && (visual & (visual-1)))return RM_ERR_FORMAT;
     if ((plhdr->flags & LWP_FLAG_DLL) && visual)return RM_ERR_FORMAT;
     if (visual==LWP_FLAG_GFX)return RM_ERR_NOT_IMPLEMENTED;
-    if (visual==LWP_FLAG_TEXT && !resman_text_available())return RM_ERR_NOT_READY;
+    /* TEXT host validity is checked at task creation or synchronous run. */
     if (plhdr->abi_need > LW_SLOT_COUNT)return RM_ERR_ABI;
     if (!plhdr->mem_size || plhdr->mem_size>0x7ffff000u ||
         plhdr->stack_size<32 || plhdr->stack_size>0x7ffff000u)
@@ -139,21 +151,6 @@ int resman_image_load(PCVOID file, DWORD file_size, WORD owner, PRM_IMAGE *out) 
         kfree(base);
         memzero(pimg,sizeof(*pimg));
         return RM_ERR_MEMORY;
-    }
-    if (visual==LWP_FLAG_TEXT) {
-        pimg->text.buffer=kmalloc(LW_TEXT_COLS*LW_TEXT_LINES*sizeof(WORD));
-        if (!pimg->text.buffer || pimg->text.buffer==(PVOID)-1 || pimg->text.buffer==(PVOID)-2) {
-            kfree(stack);
-            kfree(base);
-            memzero(pimg,sizeof(*pimg));
-            return RM_ERR_MEMORY;
-        }
-        pimg->text.cols=LW_TEXT_COLS;
-        pimg->text.lines=LW_TEXT_LINES;
-        for (DWORD i=0;i<LW_TEXT_COLS*LW_TEXT_LINES;i++)
-            ((PWORD)pimg->text.buffer)[i]=0x0720;
-        if (!++next_window_id)++next_window_id;
-        pimg->window_id=next_window_id;
     }
     memcpy(base,(PCBYTE)file+plhdr->image_off,plhdr->image_size);
     memzero((PBYTE)base+plhdr->image_size,plhdr->mem_size-plhdr->image_size);
@@ -216,11 +213,17 @@ int resman_image_run(PRM_IMAGE image, PCLW_ENV env, int* exit_code) {
         env->size < LW_ENV_BASE_SIZE)return RM_ERR_ARGUMENT;
     if (image->flags & LWP_FLAG_TEXT) {
         /* Synchronous children borrow the caller's terminal and task identity.
-         * Their private image buffer never becomes a published host window. */
-        PRM_IMAGE terminal=window_find(env->vi.window_id);
-        if (!current_task || !terminal || terminal->text_task!=current_task->id ||
-            env->vi.size<sizeof(LW_VI) || env->vi.mode!=LW_VI_TEXT ||
-            env->vi.txt!=&terminal->text)return RM_ERR_ARGUMENT;
+         * They have no window or private text buffer. */
+        if (!current_task || env->vi.size<sizeof(LW_VI))return RM_ERR_ARGUMENT;
+        if (env->vi.mode==LW_VI_TTY) {
+            if (!env->vi.tty || !resman_tty_owns(env->vi.tty_handle))
+                return RM_ERR_ARGUMENT;
+        } else {
+            PRM_IMAGE terminal=window_find(env->vi.window_id);
+            if (env->vi.mode!=LW_VI_TEXT || !terminal ||
+                terminal->text_task!=current_task->id ||
+                env->vi.txt!=&terminal->text)return RM_ERR_ARGUMENT;
+        }
     }
     
     stack_base=(DWORD)image->stack;

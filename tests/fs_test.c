@@ -90,7 +90,7 @@ int main(int argc, char **argv) {
     CHECK(fs_mount_partition(&second,&device,5)==FS_ERR_ARGUMENT && !second.mounted);
     CHECK(fs_mount_partition(&second,&device,1)==0);
     CHECK(first.sectors_per_cluster == 1);
-    boot[13] = 2;
+    boot[13] = 3;
     CHECK(fs_mount(&first, &device) == FS_ERR_FORMAT);
     boot[13] = 1;
     CHECK(fs_mount(&first, &device) == 0);

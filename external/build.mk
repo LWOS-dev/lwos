@@ -1,5 +1,5 @@
 # 外部程序: 每个 .c 对应一个可重定位 LWP EXE, 只通过公开 ABI 调用系统。
-EXTERNAL_NAMES = hello blank textdemo memtest memloop a b exit ghost reddot \
+EXTERNAL_NAMES = hello blank textdemo memtest memloop a b exit ghost tty reddot \
 				 shader \
 				 xtal \
 				 calc \
@@ -202,3 +202,12 @@ $(BUILD_DIR)/p04/layout.bochsrc: $(BUILD_DIR)/p04/bochsrc
 
 run-layout: part-layout $(BUILD_DIR)/p04/layout.bochsrc
 	bochs -q -f $(BUILD_DIR)/p04/layout.bochsrc
+
+# Fullscreen TTY client is an independent LWP, never requires a TEXT host.
+FSROOT_FILES += $(FSROOT)/TTY.EXE
+$(FSROOT)/TTY.EXE: $(BIN_DIR)/external/tty.exe
+$(BUILD_DIR)/external/tty.o: resource/vgafont.h
+
+$(BIN_DIR)/external/tty.elf: $(BUILD_DIR)/external/tty.o $(addprefix $(BUILD_DIR)/lib/app/,app.o string.o fs.o mem.o bitmap.o convert.o) tools/mkexe/lwp.ld external/build.mk
+	@mkdir -p $(@D)
+	$(TOOL_LD) $(LDFLAGS) --emit-relocs -T tools/mkexe/lwp.ld $(filter %.o,$^) $(LIBGCC) -o $@

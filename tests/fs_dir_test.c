@@ -119,7 +119,7 @@ int main(void) {
     CHECK(fs_lookup(&fs,"/WORK/LOG/NEW.TXT",&e)==0 && e.length==5);
     CHECK(fs_touch(&fs,"/WORK/LOG")==FS_ERR_IS_DIR);
     CHECK(fs_touch(&fs,"/WORK/LOG/NEW.TXT/CHILD")==FS_PATH_ERROR);
-    CHECK(fs_touch(&fs,"/X/INVALIDNAME.TXT")==FS_PATH_ERROR);
+    CHECK(fs_touch(&fs,"/X/INVALID?.TXT")==FS_PATH_ERROR);
     CHECK(fs_lookup(&fs,"/X",&e)==FS_PATH_ERROR);
     CHECK(fs_touch(&fs,"/X/")==FS_PATH_ERROR);
     CHECK(fs_touch(&fs,"/X/../A")==FS_PATH_ERROR);

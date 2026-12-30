@@ -243,7 +243,8 @@ int resman_task_create(PRM_IMAGE image, PCLW_ENV env, PDWORD out_id) {
     memzero(&rt->env.vi,sizeof(rt->env.vi));
     rt->env.vi.size=sizeof(LW_VI);
     if (image->flags & LWP_FLAG_TEXT) {
-        if (!resman_text_available()) {rc=RM_ERR_NOT_READY;goto rollback;}
+        rc=resman_text_bind(image);
+        if (rc)goto rollback;
         rt->env.vi.mode=LW_VI_TEXT;
         rt->env.vi.window_id=image->window_id;
         rt->env.vi.txt=&image->text;
@@ -466,7 +467,8 @@ int resman_task_exit(int exit_code) {
     resman_text_host(0);
     current_task->exit_code=exit_code;
     current_task->state=TASK_DEAD;
-    resman_keyboard_task_gone(current_task->id);
+    resman_tty_task_gone(current_task->id);
+    resman_input_release(current_task->id);
     resman_net_task_gone(current_task->id);
     task_schedule();
     /* A DEAD task is never selected again; idle remains available. */
@@ -486,7 +488,8 @@ int resman_task_kill(DWORD id) {
     tk->exit_code=RM_TASK_EXIT_KILLED;
     tk->state=TASK_DEAD;
     resman_text_task_gone(id);
-    resman_keyboard_task_gone(id);
+    resman_tty_task_gone(id);
+    resman_input_release(id);
     resman_net_task_gone(id);
     rc=RM_OK;
 done:

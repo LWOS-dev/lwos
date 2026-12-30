@@ -47,6 +47,7 @@ def check(machine):
                               (child_exe,'ARGTEST.EXE')):
             subprocess.run(['mcopy','-o','-i',f'{disk}@@{2048*512}',str(source),'::/'+target],check=True)
         tool_dir=work/'BIN';tool_dir.mkdir()
+        shutil.copyfile(ROOT/'bin/coreutils/dev.exe',tool_dir/'DEV.EXE')
         shutil.copyfile(ROOT/'bin/coreutils/part.exe',tool_dir/'PART.EXE')
         shutil.copyfile(ROOT/'bin/coreutils/ls.exe',tool_dir/'LS.EXE')
         shutil.copyfile(ROOT/'bin/coreutils/cat.exe',tool_dir/'CAT.EXE')

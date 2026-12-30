@@ -109,6 +109,8 @@ int lwp_main(PCLW_ENV env) {
     CHECK(send('l') && send(VK_UP) && wait_tail("[/BIN]$ pwd"));
     CHECK(send(VK_DOWN) && wait_tail("[/BIN]$ l"));
     CHECK(command("s"));CHECK(wait_text("LS.EXE",1));
+    CHECK(command("dev"));CHECK(wait_text("Standard VGA",1));
+    CHECK(command("dev status"));CHECK(wait_text("PCI ID",1));
     CHECK(command("part list"));CHECK(wait_text("gap [131072,524288) 192 MiB",1));
     CHECK(command("part create 4 522240 33 --apply"));CHECK(wait_text("part: range",1));
     CHECK(command("part create 2 131072 64"));CHECK(wait_text("part: preview create",1));

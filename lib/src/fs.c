@@ -155,6 +155,144 @@ static int make_name83(PCSTR src, int length, PSTR out) {
     return name_length && (!extension || ext_length);
 }
 
+/* VFAT names are UTF-16 on disk. Paths use UTF-8, with ASCII case folding. */
+enum { NAME_BYTES=255, LFN_SLOTS=20 };
+static const BYTE lfn_offset[13]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+
+static int encode_name(PCSTR name, unsigned length, WORD *units) {
+    if (!length || length>NAME_BYTES || name[0]==' ' || name[length-1]=='.' || name[length-1]==' ')
+        return FS_PATH_ERROR;
+    unsigned count=0;
+    for (unsigned i=0;i<length;) {
+        DWORD cp=(BYTE)name[i++];
+        if (cp<32 || cp==127 || strchr("\"*/:<>?\\|",cp))return FS_PATH_ERROR;
+        if (cp>=128) {
+            unsigned extra=cp>=0xf0 ? 3 : cp>=0xe0 ? 2 : 1;
+            if (cp<0xc2 || cp>0xf4 || i+extra>length)return FS_PATH_ERROR;
+            cp&=0x3f>>extra;
+            for (unsigned j=0;j<extra;j++) {
+                BYTE next=(BYTE)name[i++];
+                if ((next&0xc0)!=0x80)return FS_PATH_ERROR;
+                cp=(cp<<6)|(next&63);
+            }
+            if ((extra==2 && cp<0x800) || (extra==3 && cp<0x10000) ||
+                (cp>=0xd800 && cp<=0xdfff) || cp>0x10ffff)return FS_PATH_ERROR;
+            if (cp>=0x10000) {
+                cp-=0x10000;
+                units[count++]=0xd800+(cp>>10);
+                cp=0xdc00+(cp&1023);
+            }
+        }
+        units[count++]=(WORD)cp;
+    }
+    return count;
+}
+
+static int decode_name(const WORD *units, unsigned length, PSTR name) {
+    unsigned n=0;
+    for (unsigned i=0;i<length;i++) {
+        DWORD cp=units[i];
+        if (!cp)break;
+        if (cp==0xffff || cp<32 || cp=='/' || cp=='\\')return FS_ERR_FORMAT;
+        if (cp>=0xd800 && cp<0xdc00) {
+            if (++i>=length || units[i]<0xdc00 || units[i]>0xdfff)return FS_ERR_FORMAT;
+            cp=0x10000+((cp-0xd800)<<10)+(units[i]-0xdc00);
+        } else if (cp>=0xdc00 && cp<=0xdfff)return FS_ERR_FORMAT;
+        unsigned extra=cp<128 ? 0 : cp<2048 ? 1 : cp<65536 ? 2 : 3;
+        if (n+1+extra>NAME_BYTES)return FS_ERR_RANGE;
+        if (!extra)name[n++]=(CHAR)cp;
+        else {
+            name[n++]=(CHAR)((extra==1 ? 0xc0 : extra==2 ? 0xe0 : 0xf0)|(cp>>(6*extra)));
+            for (unsigned j=extra;j;j--)name[n++]=(CHAR)(0x80|((cp>>(6*(j-1)))&63));
+        }
+    }
+    name[n]=0;
+    return n ? 0 : FS_ERR_FORMAT;
+}
+
+static BYTE name_checksum(PCSTR alias) {
+    BYTE sum=0;
+    for (unsigned i=0;i<11;i++)sum=(BYTE)((sum>>1)+(sum<<7)+(BYTE)alias[i]);
+    return sum;
+}
+
+static int long_name(PFS_VOLUME fs,DWORD dir,DWORD index,PCSTR alias,PSTR name) {
+    WORD units[LFN_SLOTS*13];
+    BYTE checksum=name_checksum(alias);
+    for (unsigned part=1;part<=LFN_SLOTS && part<=index;part++) {
+        FEP_T pos;
+        int rc=dir_entry_pos(fs,dir,index-part,&pos);
+        if (rc<=0)return rc ? rc : FS_ERR_FORMAT;
+        rc=read_sector(fs,pos.lba);
+        if (rc)return rc;
+        PCBYTE raw=fs->buffer+pos.pos;
+        if (raw[11]!=0x0f || raw[0]==0xe5)return part==1 ? 0 : FS_ERR_FORMAT;
+        if ((raw[0]&~0x40)!=part || raw[13]!=checksum || raw[12] || read16(raw+26))
+            return FS_ERR_FORMAT;
+        for (unsigned i=0;i<13;i++)units[(part-1)*13+i]=read16(raw+lfn_offset[i]);
+        if (raw[0]&0x40) {
+            rc=decode_name(units,part*13,name);
+            return rc ? rc : (int)part;
+        }
+    }
+    return index ? FS_ERR_FORMAT : 0;
+}
+
+int fs_display_name(PFS_VOLUME fs,DWORD dir,DWORD index,const SFT_T *entry,PSTR name) {
+    if (!entry || !name)return FS_ERR_ARGUMENT;
+    int rc=long_name(fs,dir,index,entry->name,name);
+    if (rc>0)return 0;
+    if (rc<0 && rc!=FS_ERR_FORMAT && rc!=FS_ERR_RANGE)return rc;
+    unsigned n=0;
+    for (unsigned i=0;i<8 && entry->name[i]!=' ';i++)name[n++]=entry->name[i];
+    if (entry->name[8]!=' ') {
+        name[n++]='.';
+        for (unsigned i=8;i<11 && entry->name[i]!=' ';i++)name[n++]=entry->name[i];
+    }
+    name[n]=0;
+    return 0;
+}
+
+static int name_equal(PCSTR a,PCSTR b,unsigned length) {
+    for (unsigned i=0;i<length;i++)
+        if (!a[i] || to_upper((BYTE)a[i])!=to_upper((BYTE)b[i]))return 0;
+    return !a[length];
+}
+
+static int find_component(PFS_VOLUME fs,DWORD dir,PCSTR text,unsigned length,
+                          PSFT_T out,PFEP_T pos,int is_dir) {
+    CHAR alias[12];
+    if (make_name83(text,length,alias)) {
+        int rc=dir_find_entry(fs,dir,alias,out,pos,is_dir);
+        if (rc!=FS_ENTRY_END)return rc;
+    } else {
+        WORD units[NAME_BYTES];
+        if (encode_name(text,length,units)<0)return FS_PATH_ERROR;
+    }
+    DWORD current=dir,index=0;
+    for (DWORD hops=0;hops<fs->cluster_count;hops++) {
+        for (int i=0;i<16*fs->sectors_per_cluster;i++,index++) {
+            SFT_T entry;
+            int rc=fat_read_fte(fs,current,i,&entry);
+            if (rc<=0)return rc;
+            if (rc!=FS_ENTRY_VALID || (is_dir>=0 && !!(entry.attr&16)!=is_dir))continue;
+            CHAR name[256];
+            rc=long_name(fs,dir,index,entry.name,name);
+            if (rc==FS_ERR_RANGE || rc==FS_ERR_FORMAT)continue;
+            if (rc<0)return rc;
+            if (rc && name_equal(name,text,length)) {
+                *out=entry;
+                pos->lba=cluster_to_lba(fs,current)+i/16;
+                pos->pos=i%16*32;
+                return FS_ENTRY_VALID;
+            }
+        }
+        int rc=next_cluster(fs,current,&current);
+        if (rc<=0)return rc;
+    }
+    return FS_ERR_FORMAT;
+}
+
 /* 第一版无当前工作目录, 相对和绝对路径都从卷根目录开始。 */
 /* pos 可为空; 非空时同时返回最终目录项的磁盘位置。 */
 static int lookup_impl(PFS_VOLUME fs, PCSTR path, PSFT_T out,
@@ -181,23 +319,17 @@ static int lookup_impl(PFS_VOLUME fs, PCSTR path, PSFT_T out,
         /* 最长短名字为 8 + 点 + 3, 提前限制长度。 */
         int length = 0;
         while (*end && *end != '/') {
-            if (++length > 12)
+            if (++length > NAME_BYTES)
                 return FS_PATH_ERROR;
             end++;
         }
-        CHAR name83[12];
-        if (!make_name83(p, length, name83))
-            return FS_PATH_ERROR;
         PCSTR next = end;
         while (*next == '/')
             next++;
         int directory = *next || *end == '/';
         SFT_T entry;
         FEP_T entry_pos;
-        int status = pos
-            ? dir_find_entry(fs, current, name83, &entry, &entry_pos,
-                             directory ? 1 : -1)
-            : dir_find(fs, current, name83, &entry, directory ? 1 : -1);
+        int status=find_component(fs,current,p,length,&entry,&entry_pos,directory ? 1 : -1);
         if (status < 0)
             return status;
         if (status == FS_ENTRY_END)
@@ -217,7 +349,7 @@ static int check_file(PFS_FILE file) {
     if (file->write_failed)return FS_ERR_IO;
     if (!file->volume || !file->volume->mounted)return FS_ERR_NOT_MOUNTED;
     if (!file->volume->device || !file->volume->device->read)return FS_ERR_IO;
-    if (file->volume->sectors_per_cluster != 1)return FS_ERR_FORMAT;
+    if (!file->volume->sectors_per_cluster)return FS_ERR_FORMAT;
     if (file->position > file->length)return FS_ERR_RANGE;
     return 0;
 }
@@ -291,9 +423,11 @@ int fs_file_read(PFS_FILE file, PVOID buffer, DWORD count, PDWORD read_count) {
     PBYTE dst = buffer;
     while (remaining) {
         DWORD c;
-        err = file_cluster(file, file->position / 512, &c);
+        DWORD sector=file->position/512;
+        DWORD spc=file->volume->sectors_per_cluster;
+        err = file_cluster(file, sector/spc, &c);
         if (err)return err;
-        err = read_sector(file->volume, cluster_to_lba(file->volume, c));
+        err = read_sector(file->volume, cluster_to_lba(file->volume, c)+sector%spc);
         if (err)return err;
         DWORD offset = file->position % 512;
         DWORD amount = 512 - offset;
@@ -353,7 +487,7 @@ int fs_mount_partition(PFS_VOLUME fs, PBLKDEV device, DWORD slot) {
     WORD flags = read16(fs->buffer + 0x28);
     BYTE active_fat = (flags & 0x80) ? (flags & 0x0f) : 0;
     QWORD overhead = (QWORD)reserved + (QWORD)fats * fat_size;
-    if (spc != 1 || !fats || !reserved ||
+    if (!spc || spc>128 || (spc & (spc-1)) || !fats || !reserved ||
         !fat_size || !total || total > part_sectors || overhead >= total ||
         active_fat >= fats || read16(fs->buffer + 0x11) || read16(fs->buffer + 0x16) ||
         read16(fs->buffer + 0x2a) || (QWORD)part_lba + total > 0x100000000ull)
@@ -370,6 +504,9 @@ int fs_mount_partition(PFS_VOLUME fs, PBLKDEV device, DWORD slot) {
     fs->fat_sectors = fat_size;
     fs->fat_count = fats;
     fs->fat_mirrored = !(flags & 0x80);
+    fs->boot_lba = part_lba;
+    WORD backup = read16(fs->buffer + 0x32);
+    fs->backup_lba = (backup && backup < reserved) ? part_lba + backup : 0;
     WORD info = read16(fs->buffer + 0x30);
     fs->fsinfo_lba = (info && info < reserved) ? part_lba + info : 0;
     fs->data_lba = part_lba + (DWORD)overhead;
@@ -419,16 +556,22 @@ int fs_file_close(PFS_FILE file) {
     return 0;
 }
 int raw_read(PFS_VOLUME fs, PVOID buffer, DWORD cluster, DWORD sector_count) {
+    if (!fs || !fs->mounted)return FS_ERR_NOT_MOUNTED;
+    if (!fs->sectors_per_cluster)return FS_ERR_FORMAT;
+    if (sector_count && !buffer)return FS_ERR_ARGUMENT;
     PBYTE p=buffer;
     DWORD c=cluster;
-    for (int i=0; i<sector_count; i++) {
-        int s=read_sector(fs, cluster_to_lba(fs, c));
-        if (s!=0) {
-            return s;
-        }
-        memcpy(p, fs->buffer, 512);
+    for (DWORD i=0;i<sector_count;i++) {
+        if (!valid_cluster(fs,c))return FS_ERR_RANGE;
+        DWORD offset=i%fs->sectors_per_cluster;
+        int rc=read_sector(fs,cluster_to_lba(fs,c)+offset);
+        if (rc)return rc;
+        memcpy(p,fs->buffer,512);
         p+=512;
-        next_cluster(fs, c, &c);
+        if (i+1<sector_count && offset+1==fs->sectors_per_cluster) {
+            rc=next_cluster(fs,c,&c);
+            if (rc<=0)return rc ? rc : FS_ERR_FORMAT;
+        }
     }
     return 0;
 }
@@ -442,7 +585,8 @@ int get_fat(PFS_VOLUME fs, DWORD cluster, PDWORD value) {
     if (!fs || !fs->mounted)return FS_ERR_NOT_MOUNTED;
     if (!fs->device || !fs->device->read)return FS_ERR_IO;
     if (!value)return FS_ERR_ARGUMENT;
-    //if (!valid_cluster(fs,cluster))return FS_ERR_RANGE;
+    if (!valid_cluster(fs,cluster) || (cluster>>7)>=fs->fat_sectors)
+        return FS_ERR_RANGE;
     QWORD lba=(QWORD)fs->fat_lba+(cluster>>7);
     DWORD offset=(cluster&0x7f)<<2;
     int err=read_sector(fs,lba);
@@ -472,28 +616,54 @@ int set_fat(PFS_VOLUME fs, DWORD cluster, PCDWORD value) {
     }
     return 0;
 }
-int find_free_cluser(PFS_VOLUME fs, PDWORD cluster) {
-    if (!fs||!fs->mounted)return FS_ERR_NOT_MOUNTED;
-    if (!fs->device || !fs->device->flush)return FS_ERR_IO;
-    if (!cluster)return FS_ERR_ARGUMENT;
-    for (DWORD c=2; (c-2) < fs->cluster_count; c++) {
-        DWORD value;
-        int err=get_fat(fs, c, &value);
-        if (err)return err;
-        if (value == 0) {
-            *cluster=c;
+/* Scan each FAT sector once per contiguous range. A hint can be stale,
+ * so always check the allocation entry and wrap once before reporting full. */
+static int scan_free(PFS_VOLUME fs, DWORD start, DWORD end, PDWORD found, PDWORD total) {
+    DWORD cached=0xffffffffu;
+    for (DWORD c=start;c<end;c++) {
+        if (c/128!=cached) {
+            cached=c/128;
+            int rc=read_sector(fs,(QWORD)fs->fat_lba+cached);
+            if (rc)return rc;
+        }
+        if (read32(fs->buffer+(c%128)*4)&0x0fffffff)continue;
+        if (found) {
+            *found=c;
             return 0;
         }
+        (*total)++;
     }
-    return FS_ERR_NOFREE;
+    return found ? FS_ERR_NOFREE : 0;
+}
+
+int fs_space(PFS_VOLUME fs, PDWORD free_clusters) {
+    if (!fs || !fs->mounted)return FS_ERR_NOT_MOUNTED;
+    if (!free_clusters)return FS_ERR_ARGUMENT;
+    DWORD count=0;
+    int rc=scan_free(fs,2,fs->cluster_count+2,0,&count);
+    if (!rc)*free_clusters=count;
+    return rc;
+}
+
+int find_free_cluser(PFS_VOLUME fs, PDWORD cluster) {
+    if (!fs || !fs->mounted)return FS_ERR_NOT_MOUNTED;
+    if (!fs->device || !fs->device->flush)return FS_ERR_IO;
+    if (!cluster)return FS_ERR_ARGUMENT;
+    DWORD start=valid_cluster(fs,fs->cluster_hint) ? fs->cluster_hint : 2;
+    int rc=scan_free(fs,start,fs->cluster_count+2,cluster,0);
+    if (rc==FS_ERR_NOFREE && start>2)rc=scan_free(fs,2,start,cluster,0);
+    if (!rc)fs->cluster_hint=*cluster+1;
+    return rc;
 }
 static int clear_cluster(PFS_VOLUME fs, DWORD cluster) {
     if (!fs || !fs->mounted)return FS_ERR_NOT_MOUNTED;
     if (!valid_cluster(fs,cluster))return FS_ERR_RANGE;
     QWORD lba=cluster_to_lba(fs,cluster);
     memzero(fs->buffer,fs->device->sector_size);
-    int err=write_sector(fs,lba);
-    if (err)return err;
+    for (unsigned i=0;i<fs->sectors_per_cluster;i++) {
+        int err=write_sector(fs,lba+i);
+        if (err)return err;
+    }
     return 0;
 }
 int free_clusters(PFS_VOLUME fs, DWORD first_cluster) {
@@ -525,7 +695,7 @@ int alloc_clusters(
     if (count<=0)return FS_ERR_ARGUMENT;
     DWORD h=0,t=0;
     DWORD eoc=0xffffff8;
-    for (int i=0; i<count; i++) {
+    for (DWORD i=0; i<count; i++) {
         DWORD c=0;
         int status=find_free_cluser(fs,&c);
         if (status!=0) {
@@ -571,14 +741,15 @@ int dir_entry_pos(
     if (!fs || !fs->mounted)return FS_ERR_NOT_MOUNTED;
     if (!pos)return FS_ERR_ARGUMENT;
     if (!valid_cluster(fs,dir_cluster))return FS_ERR_RANGE;
-    DWORD hops=index/16;
+    DWORD sector=index/16;
+    DWORD hops=sector/fs->sectors_per_cluster;
     if (hops>=fs->cluster_count)return FS_ERR_RANGE;
     DWORD c=dir_cluster;
-    for (int i=0; i<hops; i++) {
+    for (DWORD i=0; i<hops; i++) {
         int status=next_cluster(fs,c,&c);
         if (status<=0)return status;
     }
-    pos->lba=cluster_to_lba(fs,c);
+    pos->lba=cluster_to_lba(fs,c)+sector%fs->sectors_per_cluster;
     pos->pos=(index%16)*32;
     return 1;
 }
@@ -596,7 +767,7 @@ int dir_find_entry(
     if (is_dir<-1 || is_dir>1)return FS_ERR_RANGE;
     DWORD c=dir_cluster;
     for (DWORD hops = 0; hops < fs->cluster_count; hops++) {
-        for (int i = 0; i < 16; i++) {
+        for (int i = 0; i < 16*fs->sectors_per_cluster; i++) {
             SFT_T entry;
             int status = fat_read_fte(fs,c,i,&entry);
             if (status<0 || status==FS_ENTRY_END)return status;
@@ -604,8 +775,8 @@ int dir_find_entry(
             if (strncmp(entry.name,name83,11)!=0)continue;
             if (is_dir>=0 &&
                 !!(entry.attr&0x10)!=is_dir)continue;
-            pos->lba=cluster_to_lba(fs,c);
-            pos->pos = (WORD)(i * 32);
+            pos->lba=cluster_to_lba(fs,c)+i/16;
+            pos->pos = (WORD)(i%16 * 32);
             *out=entry;
             return FS_ENTRY_VALID;
         }
@@ -628,7 +799,7 @@ int fs_lookup_entry(
 /* 目录修改只接受由本卷查找得到的槽位；范围检查不能证明槽位归属。 */
 static int dir_write_ready(PFS_VOLUME fs) {
     if (!fs || !fs->mounted)return FS_ERR_NOT_MOUNTED;
-    if (fs->sectors_per_cluster != 1)return FS_ERR_FORMAT;
+    if (!fs->sectors_per_cluster)return FS_ERR_FORMAT;
     if (!fs->device || !fs->device->read || !fs->device->write)
         return FS_ERR_IO;
     return 0;
@@ -639,7 +810,7 @@ static int dir_read_slot(PFS_VOLUME fs, const FEP_T *pos) {
     if (err)return err;
     if (!pos)return FS_ERR_ARGUMENT;
     if (pos->pos > 480 || pos->pos % 32 || pos->lba < fs->data_lba ||
-        pos->lba - fs->data_lba >= fs->cluster_count)
+        pos->lba - fs->data_lba >= (QWORD)fs->cluster_count*fs->sectors_per_cluster)
         return FS_ERR_RANGE;
     return read_sector(fs, pos->lba);
 }
@@ -687,6 +858,8 @@ static int invalidate_fsinfo(PFS_VOLUME fs) {
     if (read32(fs->buffer) != 0x41615252 ||
         read32(fs->buffer + 484) != 0x61417272 ||
         read32(fs->buffer + 508) != 0xaa550000)return 0;
+    if (read32(fs->buffer+488)==0xffffffffu &&
+        read32(fs->buffer+492)==0xffffffffu)return 0;
     write32(fs->buffer + 488, 0xffffffffu);
     write32(fs->buffer + 492, 0xffffffffu);
     err = write_sector(fs, fs->fsinfo_lba);
@@ -822,6 +995,26 @@ rollback:
     return fs_sync(fs) ? FS_ERR_IO : rc;
 }
 
+static int extend_directory(PFS_VOLUME fs,DWORD c,PDWORD result) {
+    int err;
+    /* 先初始化新簇并同步，再让旧目录链引用它。 */
+    err = invalidate_fsinfo(fs);
+    if (err)return err;
+    DWORD first, last;
+    err = alloc_clusters(fs, 1, &first, &last);
+    if (err)return err;
+    err = clear_cluster(fs, first);
+    if (!err)err = fs_sync(fs);
+    if (err) {
+        int cleanup = free_clusters(fs, first);
+        return cleanup ? cleanup : err;
+    }
+    err = append_clusters(fs, c, first);
+    if (err)return err; /* 连接可能部分成功，不能盲目释放。 */
+    *result=first;
+    return fs_sync(fs);
+}
+
 int dir_find_free(PFS_VOLUME fs, DWORD dir_cluster, PFEP_T pos) {
     int err = dir_write_ready(fs);
     if (err)return err;
@@ -829,14 +1022,16 @@ int dir_find_free(PFS_VOLUME fs, DWORD dir_cluster, PFEP_T pos) {
     if (!valid_cluster(fs, dir_cluster))return FS_ERR_RANGE;
     DWORD c = dir_cluster;
     for (DWORD hops = 0; hops < fs->cluster_count; hops++) {
-        QWORD lba = cluster_to_lba(fs, c);
-        err = read_sector(fs, lba);
-        if (err)return err;
-        for (WORD offset = 0; offset < 512; offset += 32) {
-            if (!fs->buffer[offset] || fs->buffer[offset] == 0xe5) {
-                pos->lba = lba;
-                pos->pos = offset;
-                return 0;
+        for (unsigned sector=0;sector<fs->sectors_per_cluster;sector++) {
+            QWORD lba=cluster_to_lba(fs,c)+sector;
+            err=read_sector(fs,lba);
+            if (err)return err;
+            for (WORD offset=0;offset<512;offset+=32) {
+                if (!fs->buffer[offset] || fs->buffer[offset]==0xe5) {
+                    pos->lba=lba;
+                    pos->pos=offset;
+                    return 0;
+                }
             }
         }
         DWORD next;
@@ -846,20 +1041,9 @@ int dir_find_free(PFS_VOLUME fs, DWORD dir_cluster, PFEP_T pos) {
             c = next;
             continue;
         }
-        /* 先初始化新簇并同步，再让旧目录链引用它。 */
-        err = invalidate_fsinfo(fs);
+        DWORD first;
+        err=extend_directory(fs,c,&first);
         if (err)return err;
-        DWORD first, last;
-        err = alloc_clusters(fs, 1, &first, &last);
-        if (err)return err;
-        err = clear_cluster(fs, first);
-        if (!err)err = fs_sync(fs);
-        if (err) {
-            int cleanup = free_clusters(fs, first);
-            return cleanup ? cleanup : err;
-        }
-        err = append_clusters(fs, c, first);
-        if (err)return err; /* 连接可能部分成功，不能盲目释放。 */
         pos->lba = cluster_to_lba(fs, first);
         pos->pos = 0;
         return 0;
@@ -885,38 +1069,27 @@ static int valid_name83(PCSTR name) {
     return 1;
 }
 
-static int create_entry(PFS_VOLUME fs, DWORD parent_cluster, PCSTR name83,
-                        BYTE attr, DWORD first, PSFT_T entry, PFEP_T pos) {
-    int err = dir_write_ready(fs);
-    if (err)return err;
-    if (!name83 || !entry || !pos || !valid_name83(name83))
-        return FS_ERR_ARGUMENT;
-    /* 复制输入，避免后续读取覆盖调用方传入的卷缓冲区内容。 */
-    SFT_T created;
-    memzero(&created, sizeof(created));
-    memcpy(created.name, name83, 11);
-    created.attr = attr;
-    created.cluster = first;
-    SFT_T existing;
-    FEP_T slot;
-    int status = dir_find_entry(fs, parent_cluster, created.name,
-                                &existing, &slot, -1);
-    if (status < 0)return status;
-    if (status == FS_ENTRY_VALID)return FS_ERR_EXISTS;
-    err = dir_find_free(fs, parent_cluster, &slot);
-    if (err)return err;
-    err = dir_read_slot(fs, &slot);
+static int publish_entry(PFS_VOLUME fs,FEP_T slot,PCSTR name83,BYTE attr,
+                         DWORD first,DWORD length,PSFT_T entry,PFEP_T pos) {
+    SFT_T created={.attr=attr,.cluster=first,.length=length};
+    memcpy(created.name,name83,11);
+    int err = dir_read_slot(fs, &slot);
     if (err)return err;
     if (!fs->buffer[slot.pos]) {
         if (slot.pos < 480) {
             fs->buffer[slot.pos + 32] = 0;
         } else {
-            /* 结束标记跨簇时，先提交后继标记，再覆盖原结束项。 */
-            DWORD c = (DWORD)(slot.lba - fs->data_lba) + 2, next;
-            status = next_cluster(fs, c, &next);
-            if (status < 0)return status;
-            if (status == 1) {
-                QWORD lba = cluster_to_lba(fs, next);
+            /* Preserve the end marker across sector or cluster boundaries. */
+            DWORD sector=(DWORD)(slot.lba-fs->data_lba);
+            QWORD lba=slot.lba+1;
+            int status=1;
+            if ((sector+1)%fs->sectors_per_cluster==0) {
+                DWORD c=sector/fs->sectors_per_cluster+2, next;
+                status=next_cluster(fs,c,&next);
+                if (status<0)return status;
+                if (status==1)lba=cluster_to_lba(fs,next);
+            }
+            if (status==1) {
                 err = read_sector(fs, lba);
                 if (err)return err;
                 fs->buffer[0] = 0;
@@ -938,11 +1111,125 @@ static int create_entry(PFS_VOLUME fs, DWORD parent_cluster, PCSTR name83,
     write16(e + 16, 0x21);
     write16(e + 18, 0x21);
     write16(e + 24, 0x21);
+    write32(e+28,length);
     err = write_sector(fs, slot.lba);
     if (err)return err;
     *entry = created;
     *pos = slot;
     return 0;
+}
+
+static int create_entry(PFS_VOLUME fs, DWORD parent_cluster, PCSTR name83,
+                        BYTE attr, DWORD first, PSFT_T entry, PFEP_T pos) {
+    int err = dir_write_ready(fs);
+    if (err)return err;
+    if (!name83 || !entry || !pos || !valid_name83(name83))
+        return FS_ERR_ARGUMENT;
+    /* 复制输入，避免后续读取覆盖调用方传入的卷缓冲区内容。 */
+    SFT_T created;
+    memzero(&created, sizeof(created));
+    memcpy(created.name, name83, 11);
+    created.attr = attr;
+    created.cluster = first;
+    SFT_T existing;
+    FEP_T slot;
+    int status = dir_find_entry(fs, parent_cluster, created.name,
+                                &existing, &slot, -1);
+    if (status < 0)return status;
+    if (status == FS_ENTRY_VALID)return FS_ERR_EXISTS;
+    err = dir_find_free(fs, parent_cluster, &slot);
+    if (err)return err;
+    return publish_entry(fs,slot,name83,attr,first,0,entry,pos);
+}
+
+/* Reserve contiguous directory slots, including across cluster boundaries. */
+static int name_slots(PFS_VOLUME fs,DWORD dir,unsigned count,FEP_T *slots) {
+    DWORD c=dir;
+    unsigned run=0;
+    int ended=0;
+    for (DWORD hops=0;hops<fs->cluster_count;hops++) {
+        for (unsigned s=0;s<fs->sectors_per_cluster;s++) {
+            QWORD lba=cluster_to_lba(fs,c)+s;
+            int rc=read_sector(fs,lba);
+            if (rc)return rc;
+            for (unsigned off=0;off<512;off+=32) {
+                if (!fs->buffer[off])ended=1;
+                if (!ended && fs->buffer[off]!=0xe5) {run=0;continue;}
+                slots[run++]=(FEP_T){lba,off};
+                if (run==count)return 0;
+            }
+        }
+        DWORD next;
+        int rc=next_cluster(fs,c,&next);
+        if (rc<0)return rc;
+        if (!rc) {
+            rc=extend_directory(fs,c,&next);
+            if (rc)return rc;
+        }
+        c=next;
+    }
+    return FS_ERR_FORMAT;
+}
+
+static int create_named(PFS_VOLUME fs,DWORD parent,PCSTR text,BYTE attr,
+                        DWORD first,DWORD length,PSFT_T entry,PFEP_T pos) {
+    CHAR alias[12];
+    if (make_name83(text,strlen(text),alias)) {
+        int rc=create_entry(fs,parent,alias,attr,first,entry,pos);
+        if (!rc && length)rc=dir_update_entry(fs,pos,first,length);
+        return rc;
+    }
+    WORD units[NAME_BYTES];
+    int n=encode_name(text,strlen(text),units);
+    if (n<0)return n;
+    SFT_T existing;
+    int rc=find_component(fs,parent,text,strlen(text),&existing,pos,-1);
+    if (rc<0)return rc;
+    if (rc==FS_ENTRY_VALID)return FS_ERR_EXISTS;
+    memcpy(alias,"LW000000   ",12);
+    for (unsigned serial=1;;serial++) {
+        if (serial>0xffffff)return FS_ERR_NOFREE;
+        for (unsigned i=0;i<6;i++)alias[7-i]="0123456789ABCDEF"[(serial>>(4*i))&15];
+        rc=dir_find_entry(fs,parent,alias,&existing,pos,-1);
+        if (rc<0)return rc;
+        if (rc==FS_ENTRY_END)break;
+    }
+    unsigned count=(n+12)/13;
+    FEP_T slots[LFN_SLOTS+1];
+    rc=name_slots(fs,parent,count+1,slots);
+    if (rc)return rc;
+    BYTE checksum=name_checksum(alias);
+    for (unsigned i=0;i<count;i++) {
+        unsigned part=count-i;
+        rc=dir_read_slot(fs,&slots[i]);
+        if (rc)return rc;
+        PBYTE raw=fs->buffer+slots[i].pos;
+        /* If a slot is the old end marker, expose only the next empty slot. */
+        if (!raw[0] && slots[i].lba==slots[i+1].lba)raw[32]=0;
+        else if (!raw[0]) {
+            rc=dir_read_slot(fs,&slots[i+1]);
+            if (rc)return rc;
+            fs->buffer[slots[i+1].pos]=0;
+            rc=write_sector(fs,slots[i+1].lba);
+            if (rc)return rc;
+            rc=dir_read_slot(fs,&slots[i]);
+            if (rc)return rc;
+        }
+        memzero(raw,32);
+        raw[0]=part | (i ? 0 : 0x40);
+        raw[11]=0x0f;
+        raw[13]=checksum;
+        for (unsigned k=0;k<13;k++) {
+            unsigned at=(part-1)*13+k;
+            WORD value=at<(unsigned)n ? units[at] : at==(unsigned)n ? 0 : 0xffff;
+            write16(raw+lfn_offset[k],value);
+        }
+        rc=write_sector(fs,slots[i].lba);
+        if (rc)return rc;
+    }
+    rc=fs_sync(fs);
+    if (rc)return rc;
+    return publish_entry(fs,slots[count],alias,attr,first,length,entry,pos);
 }
 
 int dir_create_entry(PFS_VOLUME fs, DWORD parent_cluster, PCSTR name83,
@@ -951,14 +1238,18 @@ int dir_create_entry(PFS_VOLUME fs, DWORD parent_cluster, PCSTR name83,
 }
 
 /* 调用者已检查重名；目录内容初始化落盘后才发布父目录项。 */
-static int create_directory(PFS_VOLUME fs, DWORD parent, PCSTR name83,
+static int create_directory(PFS_VOLUME fs, DWORD parent, PCSTR name,
                             PSFT_T out) {
     int err = invalidate_fsinfo(fs);
     if (err)return err;
     DWORD first, last;
     err = alloc_clusters(fs, 1, &first, &last);
     if (err)return err;
-    memzero(fs->buffer, 512);
+    err=clear_cluster(fs,first);
+    if (err) {
+        int cleanup=free_clusters(fs,first);
+        return cleanup ? cleanup : err;
+    }
     for (int i = 0; i < 2; i++) {
         PBYTE e = fs->buffer + i * 32;
         memcpy(e, i ? "..         " : ".          ", 11);
@@ -977,7 +1268,7 @@ static int create_directory(PFS_VOLUME fs, DWORD parent, PCSTR name83,
         return cleanup ? cleanup : err;
     }
     FEP_T pos;
-    err = create_entry(fs, parent, name83, 0x10, first, out, &pos);
+    err = create_named(fs,parent,name,0x10,first,0,out,&pos);
     if (err) {
         /* I/O 错误可能已发布目录项；此时不能释放其簇。 */
         if (err != FS_ERR_IO) {
@@ -989,7 +1280,7 @@ static int create_directory(PFS_VOLUME fs, DWORD parent, PCSTR name83,
     return fs_sync(fs);
 }
 
-int fs_touch(PFS_VOLUME fs, PCSTR path) {
+static int ensure_path(PFS_VOLUME fs, PCSTR path, int parents_only) {
     int err = dir_write_ready(fs);
     if (err)return err;
     if (!path)return FS_ERR_ARGUMENT;
@@ -1000,13 +1291,14 @@ int fs_touch(PFS_VOLUME fs, PCSTR path) {
 
     /* 先校验整条路径，避免因后面的非法名字创建半截目录。 */
     PCSTR p = start;
-    CHAR name83[12];
+    CHAR name83[256];
     for (;;) {
         int length = 0;
         while (p[length] && p[length] != '/') {
-            if (++length > 12)return FS_PATH_ERROR;
+            if (++length > NAME_BYTES)return FS_PATH_ERROR;
         }
-        if (!make_name83(p, length, name83))return FS_PATH_ERROR;
+        WORD units[NAME_BYTES];
+        if (encode_name(p,length,units)<0)return FS_PATH_ERROR;
         p += length;
         if (!*p)break;
         while (*p == '/')p++;
@@ -1018,17 +1310,18 @@ int fs_touch(PFS_VOLUME fs, PCSTR path) {
     for (;;) {
         int length = 0;
         while (p[length] && p[length] != '/')length++;
-        make_name83(p, length, name83);
+        memcpy(name83,p,length);name83[length]=0;
         p += length;
         while (*p == '/')p++;
+        if (!*p && parents_only)return 0;
         SFT_T entry;
         FEP_T pos;
-        int status = dir_find_entry(fs, parent, name83, &entry, &pos, -1);
+        int status=find_component(fs,parent,name83,length,&entry,&pos,-1);
         if (status < 0)return status;
         if (!*p) {
             if (status == FS_ENTRY_VALID)
                 return (entry.attr & 0x10) ? FS_ERR_IS_DIR : 0;
-            err = dir_create_entry(fs, parent, name83, &entry, &pos);
+            err=create_named(fs,parent,name83,0x20,0,0,&entry,&pos);
             return err ? err : fs_sync(fs);
         }
         if (status == FS_ENTRY_VALID) {
@@ -1042,9 +1335,83 @@ int fs_touch(PFS_VOLUME fs, PCSTR path) {
     }
 }
 
+int fs_touch(PFS_VOLUME fs, PCSTR path) {
+    return ensure_path(fs,path,0);
+}
+
+int fs_replace_begin_parents(PFS_VOLUME fs, PCSTR path, FS_REPLACE *tx) {
+    if (!tx || tx->file.opened)return FS_ERR_ARGUMENT;
+    int rc=ensure_path(fs,path,1);
+    return rc ? rc : fs_replace_begin(fs,path,tx);
+}
+
+/* Validate the slots immediately preceding a short alias before unlinking it.
+ * The short slot is removed first so a partial deletion never exposes the
+ * chain as a second live file. */
+static int unlink_name(PFS_VOLUME fs,DWORD parent,const FEP_T *pos,PCSTR alias,int apply) {
+    DWORD current=parent,index=0;
+    for (DWORD hops=0;hops<fs->cluster_count;hops++) {
+        QWORD first=cluster_to_lba(fs,current);
+        if (pos->lba>=first && pos->lba<first+fs->sectors_per_cluster) {
+            index+=(DWORD)(pos->lba-first)*16+pos->pos/32;
+            char name[256];
+            int parts=long_name(fs,parent,index,alias,name);
+            if (parts<0)return parts;
+            if (!apply)return parts;
+            int rc=dir_read_slot(fs,pos);
+            if (rc)return rc;
+            if (strncmp((PCSTR)fs->buffer+pos->pos,alias,11))return FS_ERR_BAD_HANDLE;
+            fs->buffer[pos->pos]=0xe5;
+            rc=write_sector(fs,pos->lba);
+            if (rc)return rc;
+            for (int i=1;i<=parts;i++) {
+                FEP_T part;
+                rc=dir_entry_pos(fs,parent,index-i,&part);
+                if (rc<=0)return rc ? rc : FS_ERR_FORMAT;
+                rc=dir_read_slot(fs,&part);
+                if (rc)return rc;
+                fs->buffer[part.pos]=0xe5;
+                rc=write_sector(fs,part.lba);
+                if (rc)return rc;
+            }
+            return fs_sync(fs);
+        }
+        index+=16*fs->sectors_per_cluster;
+        int rc=next_cluster(fs,current,&current);
+        if (rc<=0)return rc ? rc : FS_ERR_FORMAT;
+    }
+    return FS_ERR_FORMAT;
+}
+
+static int validate_names(PFS_VOLUME fs,DWORD parent) {
+    DWORD current=parent,index=0;
+    int pending=0;
+    for (DWORD hops=0;hops<fs->cluster_count;hops++) {
+        for (int i=0;i<16*fs->sectors_per_cluster;i++,index++) {
+            SFT_T entry;
+            int rc=fat_read_fte(fs,current,i,&entry);
+            if (rc<0)return rc;
+            if (rc==FS_ENTRY_END)return pending ? FS_ERR_ARGUMENT : 0;
+            PCBYTE raw=fs->buffer+i%16*32;
+            if (raw[0]!=0xe5 && raw[11]==0x0f) {pending++;continue;}
+            if (pending) {
+                if (rc!=FS_ENTRY_VALID)return FS_ERR_ARGUMENT;
+                CHAR name[256];
+                rc=long_name(fs,parent,index,entry.name,name);
+                if (rc!=pending)return rc==FS_ERR_IO ? rc : FS_ERR_ARGUMENT;
+                pending=0;
+            }
+        }
+        int rc=next_cluster(fs,current,&current);
+        if (rc<0)return rc;
+        if (!rc)return pending ? FS_ERR_ARGUMENT : 0;
+    }
+    return FS_ERR_FORMAT;
+}
+
 /* 先检查完整簇链，避免损坏/循环的链导致释放过程无限运行。 */
 static int remove_entry(PFS_VOLUME fs, const SFT_T *entry,
-                        const FEP_T *pos, DWORD *ancestors, unsigned depth) {
+                        const FEP_T *pos, DWORD parent, DWORD *ancestors, unsigned depth) {
     if (entry->attr & 1)return FS_ERR_READ_ONLY;
     if (entry->cluster == fs->root_cluster)return FS_ERR_ARGUMENT;
     if (!entry->cluster && (entry->length || (entry->attr & 0x10)))
@@ -1062,24 +1429,22 @@ static int remove_entry(PFS_VOLUME fs, const SFT_T *entry,
     }
     if (entry->attr & 0x10) {
         if (depth>=64)return FS_ERR_RANGE;
+        int names=validate_names(fs,entry->cluster);
+        if (names)return names;
         ancestors[depth]=entry->cluster;
         c=entry->cluster;
         int ended=0;
         for (DWORD hops=0;!ended && hops<fs->cluster_count;hops++) {
-            for (int i=0;i<16;i++) {
+            for (int i=0;i<16*fs->sectors_per_cluster;i++) {
                 SFT_T child;
                 int status=fat_read_fte(fs,c,i,&child);
                 if (status<0)return status;
                 if (status==FS_ENTRY_END) {ended=1;break;}
-                /* Reject LFN entries rather than leave orphan names behind. */
-                PCBYTE raw=fs->buffer+i*32;
-                if (raw[0]!=0xe5 && (raw[11]&0x0f)==0x0f)
-                    return FS_ERR_ARGUMENT;
                 if (status!=FS_ENTRY_VALID)continue;
                 if (!strncmp(child.name,".          ",11) ||
                     !strncmp(child.name,"..         ",11))continue;
-                FEP_T child_pos={.lba=cluster_to_lba(fs,c),.pos=(WORD)(i*32)};
-                int err=remove_entry(fs,&child,&child_pos,ancestors,depth+1);
+                FEP_T child_pos={.lba=cluster_to_lba(fs,c)+i/16,.pos=(WORD)(i%16*32)};
+                int err=remove_entry(fs,&child,&child_pos,entry->cluster,ancestors,depth+1);
                 if (err)return err;
             }
             if (!ended) {
@@ -1090,16 +1455,240 @@ static int remove_entry(PFS_VOLUME fs, const SFT_T *entry,
         }
         if (!ended)return FS_ERR_FORMAT;
     }
-    int err=dir_read_slot(fs,pos);
-    if (err)return err;
-    fs->buffer[pos->pos]=0xe5;
-    err=write_sector(fs,pos->lba);
-    /* Unpublish and flush before releasing data referenced by the entry. */
-    if (!err)err=fs_sync(fs);
+    int err=unlink_name(fs,parent,pos,entry->name,1);
     if (!err && entry->cluster)err=invalidate_fsinfo(fs);
     if (!err && entry->cluster)err=free_clusters(fs,entry->cluster);
     if (!err)err=fs_sync(fs);
     return err;
+}
+
+/* Resolve the parent without creating missing directories. */
+static int parent_name(PFS_VOLUME fs, PCSTR path, PDWORD parent, PSTR name) {
+    if (!path)return FS_ERR_ARGUMENT;
+    skip_ws(&path);
+    const char *end=path+strlen(path);
+    while (end>path && end[-1]=='/')end--;
+    const char *leaf=end;
+    while (leaf>path && leaf[-1]!='/')leaf--;
+    WORD units[NAME_BYTES];
+    if (encode_name(leaf,end-leaf,units)<0)return FS_PATH_ERROR;
+    memcpy(name,leaf,end-leaf);
+    name[end-leaf]=0;
+    char prefix[256];
+    unsigned length=leaf-path;
+    if (length>=sizeof(prefix))return FS_ERR_RANGE;
+    memcpy(prefix,path,length);
+    prefix[length]=0;
+    SFT_T dir;
+    int rc=fs_lookup(fs,prefix,&dir);
+    if (rc)return rc;
+    if (!(dir.attr&0x10))return FS_PATH_ERROR;
+    *parent=dir.cluster;
+    return 0;
+}
+
+int fs_mkdir(PFS_VOLUME fs, PCSTR path) {
+    int rc=dir_write_ready(fs);
+    if (rc)return rc;
+    DWORD parent;
+    CHAR name[256];
+    rc=parent_name(fs,path,&parent,name);
+    if (rc)return rc;
+    SFT_T entry;
+    FEP_T slot;
+    rc=find_component(fs,parent,name,strlen(name),&entry,&slot,-1);
+    if (rc<0)return rc;
+    if (rc==FS_ENTRY_VALID)return FS_ERR_EXISTS;
+    return create_directory(fs,parent,name,&entry);
+}
+
+int fs_rmdir(PFS_VOLUME fs, PCSTR path) {
+    SFT_T entry;
+    FEP_T slot;
+    int rc=lookup_impl(fs,path,&entry,&slot,FS_ERR_NOT_FOUND);
+    if (rc)return rc;
+    if (!(entry.attr&0x10) || entry.cluster==fs->root_cluster)return FS_ERR_ARGUMENT;
+    DWORD cluster=entry.cluster;
+    for (DWORD hops=0;hops<fs->cluster_count;hops++) {
+        for (int i=0;i<16*fs->sectors_per_cluster;i++) {
+            SFT_T child;
+            rc=fat_read_fte(fs,cluster,i,&child);
+            if (rc<0)return rc;
+            if (rc==FS_ENTRY_END)return fs_remove(fs,path);
+            if (rc==FS_ENTRY_VALID && strncmp(child.name,".          ",11) &&
+                strncmp(child.name,"..         ",11))return FS_ERR_EXISTS;
+        }
+        rc=next_cluster(fs,cluster,&cluster);
+        if (rc<0)return rc;
+        if (!rc)return fs_remove(fs,path);
+    }
+    return FS_ERR_FORMAT;
+}
+
+int fs_set_timestamp(PFS_VOLUME fs, PCSTR path, WORD date, WORD time) {
+    unsigned month=(date>>5)&15, day=date&31, year=1980+(date>>9);
+    static const BYTE days[]={31,28,31,30,31,30,31,31,30,31,30,31};
+    if (!month || month>12 || !day || time>>11>23 || ((time>>5)&63)>59 ||
+        (time&31)>29)return FS_ERR_ARGUMENT;
+    unsigned limit=days[month-1];
+    if (month==2 && !(year%4) && (year%100 || !(year%400)))limit++;
+    if (day>limit)return FS_ERR_ARGUMENT;
+    SFT_T entry;
+    FEP_T slot;
+    int rc=lookup_impl(fs,path,&entry,&slot,FS_ERR_NOT_FOUND);
+    if (rc)return rc;
+    if (entry.attr&1)return FS_ERR_READ_ONLY;
+    rc=dir_read_slot(fs,&slot);
+    if (rc)return rc;
+    write16(fs->buffer+slot.pos+22,time);
+    write16(fs->buffer+slot.pos+24,date);
+    rc=write_sector(fs,slot.lba);
+    return rc ? rc : fs_sync(fs);
+}
+
+int fs_rename(PFS_VOLUME fs, PCSTR source, PCSTR target) {
+    int rc=dir_write_ready(fs);
+    if (rc)return rc;
+    SFT_T entry, other;
+    FEP_T from, to;
+    rc=lookup_impl(fs,source,&entry,&from,FS_ERR_NOT_FOUND);
+    if (rc)return rc;
+    if (entry.attr&1)return FS_ERR_READ_ONLY;
+    DWORD parent, dest;
+    CHAR name[256], old[256];
+    rc=parent_name(fs,source,&parent,old);
+    if (!rc)rc=parent_name(fs,target,&dest,name);
+    if (rc)return rc;
+    if (parent==dest && name_equal(old,name,strlen(name)))return 0;
+    rc=find_component(fs,dest,name,strlen(name),&other,&to,-1);
+    if (rc<0)return rc;
+    if (rc==FS_ENTRY_VALID)return FS_ERR_EXISTS;
+    if (parent!=dest && (entry.attr&0x10))return FS_ERR_IS_DIR;
+    int parts=unlink_name(fs,parent,&from,entry.name,0);
+    if (parts<0)return parts;
+    rc=dir_read_slot(fs,&from);
+    if (rc)return rc;
+    CHAR alias[12];
+    if (parent==dest && !parts && make_name83(name,strlen(name),alias)) {
+        memcpy(fs->buffer+from.pos,alias,11);
+        rc=write_sector(fs,from.lba);
+        return rc ? rc : fs_sync(fs);
+    }
+    /* Publish the new link first, preserving all FAT timestamps and attributes.
+     * An interrupted cross-directory move can leave two links for fsck to flag. */
+    BYTE raw[32];
+    memcpy(raw,fs->buffer+from.pos,32);
+    rc=create_named(fs,dest,name,entry.attr,entry.cluster,entry.length,&other,&to);
+    if (!rc)rc=dir_read_slot(fs,&to);
+    if (rc)return rc;
+    memcpy(fs->buffer+to.pos+11,raw+11,21);
+    rc=write_sector(fs,to.lba);
+    if (!rc)rc=fs_sync(fs);
+    if (!rc)rc=unlink_name(fs,parent,&from,entry.name,1);
+    return rc ? rc : fs_sync(fs);
+}
+
+int fs_replace_begin(PFS_VOLUME fs, PCSTR path, FS_REPLACE *tx) {
+    if (!tx || tx->file.opened || !path || !*path || path[strlen(path)-1]=='/')
+        return FS_ERR_ARGUMENT;
+    int rc=dir_write_ready(fs);
+    if (rc)return rc;
+    memzero(tx,sizeof(*tx));
+    DWORD parent;
+    rc=parent_name(fs,path,&parent,tx->name);
+    if (rc)return rc;
+    tx->parent=parent;
+    rc=find_component(fs,parent,tx->name,strlen(tx->name),&tx->original,&tx->target,-1);
+    if (rc<0)return rc;
+    if (rc==FS_ENTRY_VALID) {
+        if (tx->original.attr&0x10)return FS_ERR_IS_DIR;
+        if (tx->original.attr&1)return FS_ERR_READ_ONLY;
+        if (tx->original.cluster==fs->root_cluster ||
+            (tx->original.cluster && !valid_cluster(fs,tx->original.cluster)) ||
+            (!tx->original.cluster && tx->original.length))return FS_ERR_FORMAT;
+        DWORD cluster=tx->original.cluster;
+        for (DWORD hops=0;cluster;hops++) {
+            if (hops>=fs->cluster_count || cluster==fs->root_cluster)return FS_ERR_FORMAT;
+            int next=next_cluster(fs,cluster,&cluster);
+            if (next<0)return next;
+            if (!next)break;
+        }
+    }
+    SFT_T temp;
+    memcpy(tx->temporary,"LW000000TMP",11);
+    for (DWORD n=0;n<65536;n++) {
+        for (unsigned i=0;i<4;i++)
+            tx->temporary[7-i]="0123456789ABCDEF"[(n>>(4*i))&15];
+        CHAR alias[12];
+        if (make_name83(tx->name,strlen(tx->name),alias) && !strncmp(tx->temporary,alias,11))continue;
+        rc=dir_create_entry(fs,parent,tx->temporary,&temp,&tx->file.entry_pos);
+        if (rc==FS_ERR_EXISTS)continue;
+        if (rc)return rc;
+        tx->file.volume=fs;
+        tx->file.opened=1;
+        tx->file.attr=temp.attr;
+        return 0;
+    }
+    return FS_ERR_NOFREE;
+}
+
+int fs_replace_finish(FS_REPLACE *tx, int result) {
+    if (!tx || !tx->file.opened)return FS_ERR_BAD_HANDLE;
+    PFS_VOLUME fs=tx->file.volume;
+    FEP_T slot=tx->file.entry_pos;
+    DWORD first=tx->file.first_cluster, length=tx->file.length;
+    if (!result && tx->file.write_failed)result=FS_ERR_IO;
+    fs_file_close(&tx->file);
+    int rc=dir_read_slot(fs,&slot);
+    if (rc)return rc;
+    PBYTE entry=fs->buffer+slot.pos;
+    if (strncmp((PCSTR)entry,tx->temporary,11))return FS_ERR_BAD_HANDLE;
+    CHAR alias[12];
+    if (!result && !tx->target.lba) {
+        SFT_T existing;
+        FEP_T pos;
+        rc=find_component(fs,tx->parent,tx->name,strlen(tx->name),&existing,&pos,-1);
+        if (rc<0)result=rc;
+        if (rc==FS_ENTRY_VALID)result=FS_ERR_EXISTS;
+        rc=dir_read_slot(fs,&slot);
+        if (rc)return rc;
+        if (strncmp((PCSTR)entry,tx->temporary,11))return FS_ERR_BAD_HANDLE;
+    }
+    if (!result && !tx->target.lba && make_name83(tx->name,strlen(tx->name),alias)) {
+        /* New file: publish its name in the same sector as the staged data. */
+        memcpy(entry,alias,11);
+        rc=write_sector(fs,slot.lba);
+        return rc ? rc : fs_sync(fs);
+    }
+    /* Remove the staging reference before publishing it elsewhere. On an
+     * uncertain write never free a chain that may still be referenced. */
+    entry[0]=0xe5;
+    rc=write_sector(fs,slot.lba);
+    if (!rc)rc=fs_sync(fs);
+    if (rc)return rc;
+    if (result) {
+        if (first)rc=free_clusters(fs,first);
+        if (!rc)rc=fs_sync(fs);
+        return rc ? rc : result;
+    }
+    if (!tx->target.lba) {
+        SFT_T created;
+        FEP_T pos;
+        rc=create_named(fs,tx->parent,tx->name,0x20,first,length,&created,&pos);
+        return rc ? rc : fs_sync(fs);
+    }
+    rc=dir_read_slot(fs,&tx->target);
+    if (rc)return rc;
+    entry=fs->buffer+tx->target.pos;
+    DWORD old=((DWORD)read16(entry+20)<<16)|read16(entry+26);
+    if (strncmp((PCSTR)entry,tx->original.name,11) ||
+        (old&0x0fffffff)!=tx->original.cluster ||
+        read32(entry+28)!=tx->original.length)return FS_ERR_BAD_HANDLE;
+    rc=dir_update_entry(fs,&tx->target,first,length);
+    if (!rc)rc=fs_sync(fs);
+    if (!rc && tx->original.cluster)rc=invalidate_fsinfo(fs);
+    if (!rc && tx->original.cluster)rc=free_clusters(fs,tx->original.cluster);
+    return rc ? rc : fs_sync(fs);
 }
 
 int fs_remove(PFS_VOLUME fs, PCSTR path) {
@@ -1111,36 +1700,14 @@ int fs_remove(PFS_VOLUME fs, PCSTR path) {
     FEP_T pos;
     err=lookup_impl(fs,path,&entry,&pos,FS_ERR_NOT_FOUND);
     if (err)return err;
-    /* Verify the parent has no LFN slots, including across cluster borders. */
-    const char *start=path;
-    skip_ws(&start);
-    const char *end=start+strlen(start);
-    while (end>start && end[-1]=='/')end--;
-    while (end>start && end[-1]!='/')end--;
-    char parent[256];
-    unsigned n=(unsigned)(end-start);
-    if (n>=sizeof(parent))return FS_ERR_RANGE;
-    memcpy(parent,start,n);parent[n]=0;
-    SFT_T directory;
-    err=fs_lookup(fs,n ? parent : "/",&directory);
+    DWORD parent;
+    CHAR leaf[256];
+    err=parent_name(fs,path,&parent,leaf);
     if (err)return err;
-    DWORD c=directory.cluster;
-    for (DWORD hops=0;hops<fs->cluster_count;hops++) {
-        err=read_sector(fs,cluster_to_lba(fs,c));
-        if (err)return err;
-        for (int i=0;i<16;i++) {
-            PCBYTE raw=fs->buffer+i*32;
-            if (!raw[0])goto checked;
-            if (raw[0]!=0xe5 && (raw[11]&0x0f)==0x0f)return FS_ERR_ARGUMENT;
-        }
-        int status=next_cluster(fs,c,&c);
-        if (status<0)return status;
-        if (!status)goto checked;
-    }
-    return FS_ERR_FORMAT;
-checked:;
+    err=validate_names(fs,parent);
+    if (err)return err;
     DWORD ancestors[64];
-    return remove_entry(fs,&entry,&pos,ancestors,0);
+    return remove_entry(fs,&entry,&pos,parent,ancestors,0);
 }
 
 /* I/O 失败后禁止继续使用旧缓存；关闭、检查卷并重新打开。 */
@@ -1202,9 +1769,11 @@ int fs_file_write(PFS_FILE file, PCVOID buffer, DWORD count,
 
     PCBYTE src = buffer;
     while (*written_count < count) {
-        DWORD index = file->position / 512, offset = file->position % 512;
+        DWORD cluster_size=512u*fs->sectors_per_cluster;
+        DWORD index=file->position/cluster_size, offset=file->position%512;
+        DWORD sector=(file->position/512)%fs->sectors_per_cluster;
         DWORD c = 0, tail = 0, fresh = 0;
-        DWORD used = file->length / 512 + (file->length % 512 != 0);
+        DWORD used=file->length/cluster_size+(file->length%cluster_size!=0);
         if (index >= fs->cluster_count)return FS_ERR_NOFREE;
         if (!file->first_cluster) {
             if (file->length || file->position)return FS_ERR_FORMAT;
@@ -1227,15 +1796,23 @@ int fs_file_write(PFS_FILE file, PCVOID buffer, DWORD count,
             if (err)return file_write_error(file, err);
             fresh = 1;
         }
-        DWORD amount = 512 - offset;
-        if (amount > count - *written_count)amount = count - *written_count;
-        if (fresh)memzero(fs->buffer, 512);
-        else if (offset || amount != 512) {
-            err = read_sector(fs, cluster_to_lba(fs, c));
-            if (err)return file_write_error(file, err);
+        DWORD amount=cluster_size-file->position%cluster_size;
+        if (amount>count-*written_count)amount=count-*written_count;
+        /* Batch sectors within a cluster, retaining the data-before-metadata barrier. */
+        for (DWORD copied=0;copied<amount;sector++,offset=0) {
+            DWORD chunk=512-offset;
+            if (chunk>amount-copied)chunk=amount-copied;
+            QWORD lba=cluster_to_lba(fs,c)+sector;
+            if (fresh)memzero(fs->buffer,512);
+            else if (offset || chunk!=512) {
+                err=read_sector(fs,lba);
+                if (err)break;
+            }
+            memcpy(fs->buffer+offset,src+copied,chunk);
+            err=write_sector(fs,lba);
+            if (err)break;
+            copied+=chunk;
         }
-        memcpy(fs->buffer + offset, src, amount);
-        err = write_sector(fs, cluster_to_lba(fs, c));
         if (!err)err = fs_sync(fs); /* 数据先于新增引用/长度落盘。 */
         if (err) {
             if (fresh) {

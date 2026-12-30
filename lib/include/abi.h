@@ -16,6 +16,7 @@
 
 #include "stdint.h"
 #include "dev/blockdev.h"
+#include "hid.h"
 
 #define LW_ABI_MAGIC 0x4241574cu    /* "LWAB" */
 #define LW_ABI_BASE  0x00100000u
@@ -96,6 +97,9 @@ enum {
     /* PM -> RM -> INT 10h -> PM; 仅用于低频 BIOS 视频调用。 */
     LW_SLOT_TRAMP_CALL          = 0x80,
 
+    LW_SLOT_HID_TAG,
+    LW_SLOT_HID_BIND,
+    LW_SLOT_HID_GET,
     LW_SLOT_COUNT
 };
 
@@ -109,6 +113,12 @@ extern PVOID *lw_abi_base;
 
 #define LW_ABI_VALID()      ((DWORD)lw_abi_base[LW_SLOT_MAGIC] == LW_ABI_MAGIC)
 #define LW_CALL(slot, type) ((type)lw_abi_base[slot])
+
+/* Append-only extension. Never call an untagged slot on older ABI images. */
+#define LW_HID_V1 0x31444948u
+#define LW_HAS_HID() (lw_abi_base[LW_SLOT_HID_TAG] == (PVOID)LW_HID_V1)
+#define lw_hid_bind LW_CALL(LW_SLOT_HID_BIND, int (*)(const LW_HID_SOURCE *))
+#define lw_hid_get LW_CALL(LW_SLOT_HID_GET, const LW_HID_SOURCE *(*)(void))
 
 #define lw_putc         LW_CALL(LW_SLOT_CONSOLE_PUTC,       void (*)(char))
 #define lw_putca        LW_CALL(LW_SLOT_CONSOLE_PUTCA,      void (*)(char))

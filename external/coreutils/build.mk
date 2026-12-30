@@ -8,6 +8,7 @@ ED_PORT_OBJS := $(addprefix $(BUILD_DIR)/external/coreutils/,port/compat.o vendo
 $(BIN_DIR)/coreutils/sed.elf: $(SED_PORT_OBJS)
 $(BIN_DIR)/coreutils/ed.elf: $(ED_PORT_OBJS)
 $(BIN_DIR)/coreutils/hed.elf: $(BUILD_DIR)/external/coreutils/port/compat.o
+$(BIN_DIR)/coreutils/fsck.elf: $(BUILD_DIR)/lib/app/fs_check.o
 
 $(BUILD_DIR)/external/coreutils/%.o: external/coreutils/%.c external/coreutils/build.mk
 	@mkdir -p $(@D)
@@ -47,11 +48,11 @@ $(BUILD_DIR)/tests/lwcon_test: tests/lwcon_test.c tools/lwcon/lwcon.c lib/includ
 test-lwcon: $(BUILD_DIR)/tests/lwcon_test
 	$<
 
-$(BUILD_DIR)/tests/net_init_test: tests/net_init_test.c app/resman/src/net.c \
+$(BUILD_DIR)/tests/net_init_test: tests/net_init_test.c app/resman/src/net.c app/resman/src/device.c \
     $(wildcard lib/include/*.h) $(wildcard app/resman/include/*.h)
 	@mkdir -p $(@D)
 	$(TOOL_C) -std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast \
-	    -Wno-int-to-pointer-cast -fno-builtin $(LIB_INC) $< -o $@
+	    -Wno-int-to-pointer-cast -fno-builtin $(LIB_INC) $< app/resman/src/device.c -o $@
 test-net-init: $(BUILD_DIR)/tests/net_init_test
 	$<
 

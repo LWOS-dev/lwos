@@ -1,8 +1,10 @@
+#include "console.h"
 #include "compat.h"
 
 #define STREAMS 16
 struct PORT_FILE {
     FS_FILE file;
+    FS_REPLACE update;
     int active,terminal,writing,pushed;
     unsigned pos,end;
     BYTE buffer[512];
@@ -77,13 +79,7 @@ int port_run(int (*entry)(int,char **),int argc,char **argv) {
 }
 
 static int keyboard(void) {
-    for (;;) {
-        LW_WINDOW_EVENT event;
-        int rc=rm_window_poll(lw_env->vi.window_id,&event);
-        if (rc<0)return EOF;
-        if (rc==1) {if (event.type==LW_WINDOW_KEY)return event.value;continue;}
-        if (rm_window_wait(lw_env->vi.window_id)!=RM_OK)return EOF;
-    }
+    return console_readkey(lw_env);
 }
 int port_readline(void *unused,const char *prompt_text,char *out,int capacity) {
     (void)unused;int n=0,overflow=0;
@@ -109,12 +105,12 @@ static int prepare(PORT_FILE *f,const char *name,const char *mode) {
     if (!rc && !mounted) {rc=fs_mount(&volume,lw_blk_get(0));if (!rc)mounted=1;}
     if (rc) {last_error=rc;return -1;}
     int writing=*mode=='w' || *mode=='a';
-    rc=fs_file_open(&volume,path,&f->file);
-    if (rc==FS_ERR_NOT_FOUND && writing) {
+    if (*mode=='w')rc=fs_replace_begin(&volume,path,&f->update);
+    else rc=fs_file_open(&volume,path,&f->file);
+    if (rc==FS_ERR_NOT_FOUND && *mode=='a') {
         rc=fs_touch(&volume,path);
         if (!rc)rc=fs_file_open(&volume,path,&f->file);
     }
-    if (!rc && *mode=='w')rc=fs_file_truncate(&f->file);
     if (!rc && *mode=='a')rc=fs_file_seek(&f->file,0,FS_SEEK_END);
     if (rc) {fs_file_close(&f->file);last_error=rc;return -1;}
     f->active=1;f->terminal=0;f->writing=writing;f->pushed=-1;f->pos=f->end=0;return 0;
@@ -131,14 +127,18 @@ PORT_FILE *port_freopen(const char *name,const char *mode,PORT_FILE *f) {
 }
 static int flush_stream(PORT_FILE *f) {
     if (!f->writing || !f->end)return 0;
-    DWORD n=0;int rc=fs_file_write(&f->file,f->buffer,f->end,&n);
+    DWORD n=0;int rc=fs_file_write(f->update.file.opened ? &f->update.file : &f->file,f->buffer,f->end,&n);
     if (rc || n!=f->end) {io_error=1;last_error=rc ? rc : FS_ERR_IO;f->end=0;return -1;}
     f->end=0;return 0;
 }
 int port_fclose(PORT_FILE *f) {
     if (!f || !f->active || f->terminal)return 0;
     int rc=flush_stream(f);
-    fs_file_close(&f->file);f->active=0;return rc;
+    if (f->update.file.opened) {
+        int result=fs_replace_finish(&f->update,rc || io_error || status ? FS_ERR_IO : 0);
+        if (result) {io_error=1;last_error=result;rc=-1;}
+    } else fs_file_close(&f->file);
+    f->active=0;return rc;
 }
 int port_getc(PORT_FILE *f) {
     if (!f || !f->active || f->writing)return EOF;

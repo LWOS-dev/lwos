@@ -4,6 +4,9 @@
 #include "dev/blockdev.h"
 #include "resman.h"
 
+/* Caller owns the loaded image until unload or successful task creation. */
+int lw_app_load(PBLKDEV device, PCSTR path, PRM_IMAGE *out);
+
 /* Load an LWP EXE from a filesystem path and create a background task.
  * Caller initializes rm_base and serializes filesystem/device access.
  * env may be NULL to use resman's default environment. TEXT applications

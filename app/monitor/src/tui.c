@@ -258,16 +258,21 @@ static void hex_save(void) {
     if (hex_failed) { hex_message="SAVE BLOCKED: reload or exit after I/O failure"; return; }
     if (hex_file->attr & 1) { hex_message="READ ONLY"; return; }
     hex_written=0;
-    int err=fs_file_seek(hex_file,0,FS_SEEK_SET);
-    if (!err)err=fs_file_write(hex_file,hex_buffer,hex_length,&hex_written);
+    FS_REPLACE update={0};
+    int err=fs_replace_begin(&monitor_fs,hex_path,&update);
+    if (!err)err=fs_file_write(&update.file,hex_buffer,hex_length,&hex_written);
     if (!err && hex_written!=hex_length)err=FS_ERR_IO;
-    if (!err)err=fs_sync(&monitor_fs);
+    if (update.file.opened)err=fs_replace_finish(&update,err);
+    if (!err) {
+        fs_file_close(hex_file);
+        err=fs_file_open(&monitor_fs,hex_path,hex_file);
+    }
     hex_error=err;
     if (err) {
         /* A partial write/flush failure may already have changed the disk.
          * Keep edited bytes, but require a fresh load before another save. */
         hex_failed=1;
-        hex_message="SAVE FAILED; disk may be partly changed. F1 reload / ESC exit";
+        hex_message="SAVE FAILED; check disk. F1 reload / ESC exit";
     } else {
         hex_dirty=0;
         hex_message="SAVED";

@@ -412,6 +412,7 @@ def check(machine, scenario):
                     assert state(1) == 0, 'failed load published a task'
                     assert word(RM['keyboard_owner']) == 0
 
+                assert word(RM["input_enabled"]) == 1, "HID lifetime follows GUI"
                 # The existing monitor startup alarm waits for one key.
                 wait_for(lambda: state(0) == 4)
                 key('a')

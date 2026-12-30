@@ -82,7 +82,7 @@ static int clamp_origin(int value, int limit) {
     return value > limit ? limit : value;
 }
 
-static void position_preview(RM_MOUSE_POS pos) {
+static void position_preview(LW_HID_POSITION pos) {
     drag.preview.x = clamp_origin(pos.x - drag.offset_x, (int)display.width - drag.preview.w);
     drag.preview.y = clamp_origin(pos.y - drag.offset_y, (int)display.height - drag.preview.h);
 }
@@ -196,7 +196,7 @@ static void draw_windows(void) {
     if (error_message) gui_draw_error(error_message);
 }
 
-static void draw_preview(RM_MOUSE_POS pos) {
+static void draw_preview(LW_HID_POSITION pos) {
     if (drag.drawn) {
         if (pos.x == mouse_rect.info.x && pos.y == mouse_rect.info.y) return;
         gfx_update_rect(&mouse_rect.info);
@@ -221,16 +221,16 @@ int lwp_main(const LW_ENV *env) {
         return -1;
     lw_abi_base = env->abi;
     rm_base=env->rm;
+    if (!LW_HAS_HID()) return RM_ERR_ABI;
+    const LW_HID_SOURCE *input=lw_hid_get();
+    if (!input) return RM_ERR_NOT_READY;
     int rc=gui_open(&display);
     if (rc!=RM_OK)return rc;
     if (rm_text_host(1)!=RM_OK) {
         gui_close(&display);
         return RM_ERR_NOT_READY;
     }
-    /* Exit disables AUX input; every fresh host must enable it again.
-     * A missing mouse still leaves the host's keyboard usable. */
-    rm_enable_input();
-    RM_MOUSE_POS pos = {(int)display.width/2, (int)display.height/2};
+    LW_HID_POSITION pos = {(int)display.width/2, (int)display.height/2};
     mouse_rect.info.x=0,mouse_rect.info.y=0;
     mouse_rect.info.w=10,mouse_rect.info.h=10;
     rectp_alloc(&mouse_rect);
@@ -240,10 +240,10 @@ int lwp_main(const LW_ENV *env) {
     while (running) {
         int key;
         if (!drag.window) update_windows();
-        while ((key=rm_getmpoll())!=VK_NONE) {
+        while ((key=input->poll())!=VK_NONE) {
             if (pressed_close) {
                 if (key == (VK_LBUTTON | VK_KEYUP)) {
-                    rm_getmpos(&pos);
+                    input->position(&pos);
                     if (pressed_close->visible && pressed_close->snapshot.window_id == pressed_id &&
                         gui_close_contains(&pressed_close->view, pos.x, pos.y))
                         close_window(pressed_close);
@@ -256,7 +256,7 @@ int lwp_main(const LW_ENV *env) {
             }
             if (drag.window) {
                 if (key == (VK_LBUTTON | VK_KEYUP)) {
-                    rm_getmpos(&pos);
+                    input->position(&pos);
                     position_preview(pos);
                     drag.window->view.x = drag.preview.x;
                     drag.window->view.y = drag.preview.y;
@@ -269,7 +269,7 @@ int lwp_main(const LW_ENV *env) {
                 continue;
             }
             if (key==VK_LBUTTON) {
-                rm_getmpos(&pos);
+                input->position(&pos);
                 click_window(pos.x, pos.y);
             }
             if (blank && (key == VK_F2 || key == VK_F3 ||
@@ -302,7 +302,7 @@ int lwp_main(const LW_ENV *env) {
             if (key==VK_LBUTTON) pointer_pressed=1;
             if (key==(VK_LBUTTON|VK_KEYUP)) pointer_pressed=0;
         }
-        rm_getmpos(&pos);
+        input->position(&pos);
         if (drag.window) {
             draw_preview(pos);
         } else {
@@ -312,11 +312,11 @@ int lwp_main(const LW_ENV *env) {
         }
         if (running) {
             if (count)asm volatile("sti; hlt":::"memory");
-            else rm_input_wait();
+            else input->wait();
         }
     }
 
-    rm_text_host(0);
     gui_close(&display);
+    rm_text_host(0);
     return RM_OK;
 }

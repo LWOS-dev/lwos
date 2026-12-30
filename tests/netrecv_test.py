@@ -15,6 +15,26 @@ MAC=bytes.fromhex('525400123456')
 PEER=bytes.fromhex('525400654321')
 MAGIC=0x5446574c
 
+def lwft_peer(host):
+    def receive_exact(n):
+        result=b''
+        while len(result)<n:
+            chunk=host.recv(n-len(result));assert chunk,'network EOF';result+=chunk
+        return result
+    def send(op,seq,arg=0,data=b'',**kwargs):
+        frame=kwargs.get('dest',MAC)+kwargs.get('src',PEER)+b'\x88\xb5'+struct.pack('<IBBHII',MAGIC,op,0,len(data),seq,arg)+data
+        frame=frame.ljust(60,b'\0')
+        host.sendall(struct.pack('!I',len(frame))+frame)
+    def ack(op,seq,arg=0,data=b'',expected=5):
+        send(op,seq,arg,data)
+        packet=receive_exact(struct.unpack('!I',receive_exact(4))[0])
+        assert packet[:12]==PEER+MAC,packet.hex()
+        h=struct.unpack_from('<IBBHII',packet,14)
+        assert h[:5]==(MAGIC,expected,0,0,seq),h
+        return h[5]
+    return send,ack
+
+
 def check(machine):
     rm=symbols(ROOT/'bin/resman.elf')
     with tempfile.TemporaryDirectory(prefix='lwos-netrecv-') as directory:
@@ -37,7 +57,7 @@ def check(machine):
                               (ROOT/'bin/coreutils/netrecv.exe','BIN/NETRECV.EXE')):
             subprocess.run(['mcopy','-o','-i',f'{disk}@@1048576',str(source),'::/'+target],check=True)
         stale=work/'stale';stale.write_bytes(b'old contents'*10000)
-        for name in ('RX.BIN','EMPTY.BIN'):
+        for name in ('RX.BIN','EMPTY.BIN','BAD.BIN'):
             subprocess.run(['mcopy','-o','-i',f'{disk}@@1048576',str(stale),'::/'+name],check=True)
         host,device=socket.socketpair();host.settimeout(2)
         sock=work/'qmp.sock'
@@ -81,22 +101,7 @@ def check(machine):
             wait(lambda:word(parent+28)!=0)
             base=word(parent+28)
             def status():return word(base+probe['stage'])
-            def receive_exact(n):
-                result=b''
-                while len(result)<n:
-                    chunk=host.recv(n-len(result));assert chunk,'network EOF';result+=chunk
-                return result
-            def send(op,seq,arg=0,data=b'',**kwargs):
-                frame=kwargs.get('dest',MAC)+kwargs.get('src',PEER)+b'\x88\xb5'+struct.pack('<IBBHII',MAGIC,op,0,len(data),seq,arg)+data
-                frame=frame.ljust(60,b'\0')
-                host.sendall(struct.pack('!I',len(frame))+frame)
-            def ack(op,seq,arg=0,data=b'',expected=5):
-                send(op,seq,arg,data)
-                packet=receive_exact(struct.unpack('!I',receive_exact(4))[0])
-                assert packet[:12]==PEER+MAC,packet.hex()
-                h=struct.unpack_from('<IBBHII',packet,14)
-                assert h[:5]==(MAGIC,expected,0,0,seq),h
-                return h[5]
+            send,ack=lwft_peer(host)
             payload=bytes((i*37+19)&255 for i in range(100*1024+17))
             small=b'reopened after kill\x00\xff'
             for session,data in ((1,payload),(2,b''),(3,b'bad CRC test'),(5,small)):
@@ -138,7 +143,7 @@ def check(machine):
             assert status()==6 and word(parent+52)==42
             assert word(rm['net_irq_count'])>100
             qmp('quit');guest.wait(timeout=3)
-            for name,expected in (('RX.BIN',payload),('EMPTY.BIN',b''),('BAD.BIN',b'bad CRC test'),('AGAIN.BIN',small)):
+            for name,expected in (('RX.BIN',payload),('EMPTY.BIN',b''),('BAD.BIN',stale.read_bytes()),('AGAIN.BIN',small)):
                 result=work/name
                 subprocess.run(['mcopy','-o','-i',f'{disk}@@1048576','::/'+name,str(result)],check=True)
                 assert result.read_bytes()==expected,name

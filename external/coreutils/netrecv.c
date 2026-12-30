@@ -63,9 +63,23 @@ static void reply(TRANSFER *t,BYTE op,DWORD seq,DWORD arg) {
     if (!rc)t->replies++;
     else if (!t->reply_errors++)printf("netrecv: reply queue failed: %d\n",rc);
 }
+static int verify_received(PFS_FILE file,DWORD size,DWORD expected) {
+    if (file->length!=size)return FS_ERR_IO;
+    int rc=fs_file_seek(file,0,FS_SEEK_SET);
+    BYTE data[512];
+    DWORD crc=0xffffffffu;
+    while (!rc && file->position<size) {
+        DWORD count;
+        rc=fs_file_read(file,data,sizeof(data),&count);
+        if (!rc && !count)return FS_ERR_IO;
+        if (!rc)crc=lwft_crc32(crc,data,count);
+    }
+    return rc ? rc : (~crc==expected ? 0 : FS_ERR_IO);
+}
+
 static int receive_file(PCSTR path) {
     TRANSFER t={.crc=0xffffffffu};
-    FS_VOLUME volume={0};FS_FILE file={0};
+    FS_VOLUME volume={0};FS_REPLACE update={0};
     BYTE frame[LW_NET_FRAME_MAX];
     int rc=rm_net_open(t.mac);
     print_net_info();
@@ -92,9 +106,7 @@ static int receive_file(PCSTR path) {
              * chooses the destination. No network-supplied path is executed.
              */
             rc=fs_mount(&volume,lw_blk_get(0));
-            if (!rc)rc=fs_touch(&volume,path);
-            if (!rc)rc=fs_file_open(&volume,path,&file);
-            if (!rc)rc=fs_file_truncate(&file);
+            if (!rc)rc=fs_replace_begin_parents(&volume,path,&update);
             if (rc) {reply(&t,OP_NAK,h.seq,rc);break;}
             t.started=1;t.total=h.arg;t.next_seq=1;
             printf("netrecv: PUT accepted, total=%u; sending ACK seq=0\n",t.total);
@@ -107,7 +119,7 @@ static int receive_file(PCSTR path) {
             if (h.seq!=t.next_seq) {reply(&t,OP_NAK,h.seq,RM_ERR_ARGUMENT);continue;}
             if (h.op==OP_DATA && h.len && h.arg==t.received && h.len<=t.total-t.received) {
                 DWORD written=0;
-                rc=fs_file_write(&file,data,h.len,&written);
+                rc=fs_file_write(&update.file,data,h.len,&written);
                 if (!rc && written!=h.len)rc=FS_ERR_IO;
                 if (rc) {reply(&t,OP_NAK,h.seq,rc);break;}
                 t.crc=lwft_crc32(t.crc,data,h.len);t.received+=h.len;t.next_seq++;
@@ -115,7 +127,8 @@ static int receive_file(PCSTR path) {
                 if (h.arg!=(t.crc^0xffffffffu)) {
                     rc=RM_ERR_FORMAT;reply(&t,OP_NAK,h.seq,rc);break;
                 }
-                rc=fs_file_close(&file);
+                rc=verify_received(&update.file,t.total,h.arg);
+                rc=fs_replace_finish(&update,rc);
                 if (rc) {reply(&t,OP_NAK,h.seq,rc);break;}
                 t.complete=1;
                 printf("netrecv: saved %u bytes, CRC32 %08x\n",t.received,t.crc^0xffffffffu);
@@ -129,7 +142,7 @@ static int receive_file(PCSTR path) {
                t.started ? "DATA/END" : "PUT",t.next_seq,t.received,t.total,t.frames,t.replies,t.reply_errors);
         print_net_info();
     }
-    fs_file_close(&file);
+    if (update.file.opened)rc=fs_replace_finish(&update,rc);
     int close_rc=rm_net_close();
     if (!rc)rc=close_rc;
     return rc;
@@ -156,6 +169,6 @@ int main(int argc,char **argv) {
     char path[256];
     int rc=lw_path_resolve(lw_env_cwd(lw_env),argv[1],path,sizeof(path));
     if (!rc)rc=receive_file(path);
-    if (rc)printf("netrecv: error %d (incomplete file may remain)\n",rc);
+    if (rc)printf("netrecv: error %d (check target before retry)\n",rc);
     return rc;
 }

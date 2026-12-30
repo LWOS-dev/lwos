@@ -134,6 +134,7 @@ void net_test_write_reg(DWORD off,DWORD value) {
         regs[ICR/4]|=4;handler(0);
     }
 }
+static int pci_available(void) {return 1;}
 static void reset_model(DWORD id) {
     memzero(config,sizeof(config));memzero(regs,sizeof(regs));
     config[0]=id;config[4/4]=(1u<<20)|0x400; /* PM cap present; INTx disabled. */
@@ -151,8 +152,10 @@ static void reset_model(DWORD id) {
     master_busy=auto_load_timeout=0;reset_guard_until=0;
     reset_tctl=0x3003f0f8;
     assert(!active && !opening && !swflag_owned);
+    resman_device_init();
 }
 int main(void) {
+    abi[LW_SLOT_PCI_PRESENT]=(PVOID)pci_available;
     abi[LW_SLOT_PCI_READ_DWORD]=(PVOID)read_pci;
     abi[LW_SLOT_PCI_WRITE_WORD]=(PVOID)write_pci_word;
     abi[LW_SLOT_IO_INB]=(PVOID)input_byte;abi[LW_SLOT_IO_OUTB]=(PVOID)output_byte;

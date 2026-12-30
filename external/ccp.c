@@ -9,25 +9,11 @@
 #include "mem.h"
 #include "time.h"
 
+DWORD is_exit=0;
 CHAR prompt[256];
 CHAR cwd[256]="/BIN";
 static CHAR search_path[256]="/BIN";
 PCHAR pmt_p;
-/* 返回字符或 VK_*；失败返回 EOF。不回显。 */
-static int console_readkey(void) {
-    LW_WINDOW_EVENT event;
-    DWORD id = lw_env->vi.window_id;
-    for (;;) {
-        int rc=rm_window_poll(id, &event);
-        if (rc<0)return EOF;
-        if (rc==1) {
-            if (event.type==LW_WINDOW_KEY)return event.value;
-            continue; /* 跳过焦点通知 */
-        }
-        if (rm_window_wait(id)!=RM_OK)
-            return EOF;
-    }
-}
 enum { HISTORY_SIZE = 100 };
 static CHAR history[HISTORY_SIZE][sizeof(prompt)];
 static unsigned history_next, history_count;
@@ -52,9 +38,9 @@ static void readline(void) {
     PSTR p=prompt;
     for (;;) {
         DWORD t;
-        t=console_readkey();
+        t=console_readkey(lw_env);
         switch (t) {
-            case EOF:return;
+            case EOF:is_exit=1;return;
             case VK_ENTER:goto done;
             case VK_UP:
             case VK_DOWN:
@@ -236,7 +222,7 @@ done:
     return rc ? rc : exit_code;
 }
 DWORD errno=0;
-DWORD is_exit=0;
+
 static DWORD execute_command(PSTR p) {
     if (!p)return -1;
     if (!strcmp(p,"pwd")) { printf("%s\n",cwd); return 0; }
@@ -266,6 +252,7 @@ int main(void) {
     for (;;) {
         printf("[%s]$ ",cwd);
         readline();
+        if (is_exit)break;
         PCSTR command=prompt;
         skip_ws(&command);
         pmt_p=(PSTR)command;

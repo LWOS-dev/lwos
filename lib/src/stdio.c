@@ -5,7 +5,8 @@
 /* Statically linked into each EXE: never a shared kernel/ABI global. */
 struct _LW_FILE {
     PLW_BUF_TXT text;
-    DWORD window_id, cursor_x, cursor_y;
+    const LW_TTY_CONSOLE *tty;
+    DWORD cursor_x, cursor_y;
     BYTE attr;
 };
 static FILE console;
@@ -15,21 +16,29 @@ int stdio_init(PCLW_ENV env) {
     console=(FILE){0};
     stdout=&console;
     if (!env || env->version!=LW_ENV_VERSION || env->size<LW_ENV_BASE_SIZE ||
-        env->vi.size<sizeof(LW_VI) || env->vi.mode!=LW_VI_TEXT || !env->vi.txt)
+        env->vi.size<sizeof(LW_VI))return RM_ERR_ARGUMENT;
+    console.attr=0x07;
+    if (env->vi.mode==LW_VI_TTY) {
+        const LW_TTY_CONSOLE *tty=env->vi.tty;
+        if (!tty || !tty->cols || !tty->rows || !tty->put || !tty->readkey || !tty->cursor || !tty->move)
+            return RM_ERR_ARGUMENT;
+        console.tty=tty;
+        return RM_OK;
+    }
+    if (env->vi.mode!=LW_VI_TEXT || !env->vi.txt)
         return RM_ERR_ARGUMENT;
     PLW_BUF_TXT text=env->vi.txt;
     if (!text->buffer || !text->cols || !text->lines ||
         (QWORD)text->cols*text->lines>0x7fffffffu/sizeof(WORD))
         return RM_ERR_ARGUMENT;
     console.text=text;
-    console.window_id=env->vi.window_id;
-    console.attr=0x07;
     if (text->cursor>=text->cols*text->lines)text->cursor=0;
     console.cursor_x=text->cursor%text->cols;
     console.cursor_y=text->cursor/text->cols;
     return RM_OK;
 }
 int stdio_set_cursor(DWORD x, DWORD y) {
+    if (console.tty)return console.tty->move(x,y);
     if (!console.text)return RM_ERR_NOT_READY;
     if (x>=console.text->cols || y>=console.text->lines)return RM_ERR_ARGUMENT;
     console.cursor_x=x;console.cursor_y=y;
@@ -37,7 +46,11 @@ int stdio_set_cursor(DWORD x, DWORD y) {
     return RM_OK;
 }
 void stdio_get_cursor(PDWORD x, PDWORD y) {
-    if (console.text) {
+    if (console.tty) {
+        DWORD cursor=console.tty->cursor();
+        console.cursor_x=cursor%console.tty->cols;
+        console.cursor_y=cursor/console.tty->cols;
+    } else if (console.text) {
         console.cursor_x=console.text->cursor%console.text->cols;
         console.cursor_y=console.text->cursor/console.text->cols;
     }
@@ -63,7 +76,9 @@ static void raw_char(FILE *stream, BYTE ch) {
     }
 }
 int fputc(int ch, FILE *stream) {
-    if (stream!=&console || !stream->text)return EOF;
+    if (stream==&console && stream->tty)
+        return stream->tty->put((BYTE)ch,stream->attr)==RM_OK ? (BYTE)ch : EOF;
+    if (stream!=&console || (!stream->text && !stream->tty))return EOF;
     /* Another synchronously called EXE may have advanced this terminal. */
     DWORD cursor=stream->text->cursor;
     if (cursor>=stream->text->cols*stream->text->lines)return EOF;
@@ -85,7 +100,7 @@ int fputc(int ch, FILE *stream) {
 }
 int putchar(int ch) {return fputc(ch,stdout);}
 int fputs(const char *text, FILE *stream) {
-    if (!text || stream!=&console || !stream->text)return EOF;
+    if (!text || stream!=&console || (!stream->text && !stream->tty))return EOF;
     int count=0;
     while (*text) {
         if (count==2147483647 || fputc((BYTE)*text++,stream)==EOF)return EOF;
@@ -100,7 +115,7 @@ int puts(const char *text) {
 }
 static int console_write(int ch, void *stream) {return fputc(ch,stream);}
 int vfprintf(FILE *stream, const char *format, va_list args) {
-    if (stream!=&console || !stream->text)return EOF;
+    if (stream!=&console || (!stream->text && !stream->tty))return EOF;
     return lw_vformat(console_write,stream,format,args);
 }
 int fprintf(FILE *stream, const char *format, ...) {

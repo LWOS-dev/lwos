@@ -2,7 +2,7 @@
 
 [从 S3-02-01 查看依赖分支、技术前提和返回条件](02-connection/dependencies.md)
 
-[P04 本地分区实验](P04-PartitionManager/01-part.md) 已通过，结果交还 [P02-C](P02-Flasher/00-index.md)。FLASH II 暂缓。
+[P01 · PCI 登记与开关实测](P01-ServiceFramework/05-pci.md) 已完成模拟验证。[本地 HID 生命周期](P01-ServiceFramework/07-hid.md) 已与 GHOST 分开，[TTY0 核心与全屏应用](P01-ServiceFramework/08-tty0.md) 已通过模拟测试。P02 迁移和 FLASH II 暂缓。
 
 各专题按立项顺序编号，目录采用 `01-multiwindow`、`02-<主题名>` 等形式。专题内独立编排里程碑，后续实验、设计决定和验收结果按发生顺序记入对应专题，并注明关联的里程碑。
 
@@ -10,6 +10,7 @@
 |---|---|---|
 | 01 | [GHOST 多窗口](01-multiwindow/00-index.md) | 在同一桌面操作两个独立的 CCP 文本窗口。已验收。 |
 | 02 | [Connection](02-connection/00-index.md) | A 基线已通过，B1 前暂停。待 P01 验证后台服务启动后恢复。 |
+| 03 | [Structure · 资源命名空间与 VFS](03-structure/00-index.md) | 设计阶段。定义默认根、实体与逻辑资源、绑定、目录挂载及 POSIX 兼容边界。 |
 
 ## Patch 记录
 
@@ -17,11 +18,30 @@ P 表示 Patch，独立编号。遇到影响多个专题的共同问题时，记
 
 | 编号 | 触发专题 | 目标与状态 |
 |---|---|---|
-| [P01 · ServiceFramework](P01-ServiceFramework/00-index.md) | 02 · Connection | 验证后台服务按依赖启动、就绪与失败隔离。A3.1 暂停，等待更新实验。 |
+| [P01 · ServiceFramework](P01-ServiceFramework/00-index.md) | 02 · Connection | 验证后台服务按依赖启动、就绪与失败隔离。PCI 登记已验证，默认卷与设备身份仍需分开处理。 |
 | [P02 · Flasher](P02-Flasher/00-index.md) | P01 · A3.1 | 旧布局离线刷写已通过临时盘实验，分区与恢复区待验证。 |
 | [P03 · MKFAT](P03-MKFAT/00-index.md) | P02 · Flasher | 把 FAT32 文件移动到卷末尾的连续簇，原型已验证。 |
 | [P04 · PartitionManager](P04-PartitionManager/00-index.md) | P02 · Flasher | 仅在模拟盘预留空间测试分区操作。 |
+| [P05 · Sessions](P05-Sessions/00-index.md) | P01 · TTY0 | 规划 8 个会话槽，TTY0 与 GHOST 共享键鼠和显示，Alt+1 至 Alt+8 切换。 |
 
-## 公共待处理项目
+## 公共问题集
 
-[硬属性与软属性、任务回收、本地与公共内存](../spec3index.md)跨越多个专题，在公共清单中跟踪。
+### 硬属性和软属性
+
+硬属性由程序声明，实例创建后固定，例如标题栏按钮的种类和有无。软属性可在运行时改变，例如标题内容和窗口大小。明确 LWP 声明、旧程序默认值、RESMAN 校验、应用修改权限和 GHOST 布局更新之间的关系。用同一程序的两个实例验证软属性独立。E 采用统一关闭按钮，菜单声明和通用属性接口留待此项。[属性评估](01-multiwindow/07-e-properties.md)
+
+### 任务退出与资源回收
+
+区分请求关闭、应用自行退出、测试强制终止与最终回收。明确 CCP 前台程序借用窗口时的请求归属，处理回收失败、任务槽复用和宿主重启。验证任务释放后保留输出的寿命及旧 ID 失效。[关闭语义评估](01-multiwindow/06-e-review.md)
+
+### 本地与公共内存
+
+从 GHOST 实例表入手，明确 local 与 global 的所有者、可见性、访问权限和释放时机。比较共享登记表与按 ID 获取快照，验证任务退出和宿主重启后旧引用失效。当前地址可访问性无法表达所有权。[实例表评估](01-multiwindow/05-d-drag.md#内存归属待议)
+
+### 文本换行与窗口缩放（暂缓）
+
+调整列宽时，需要区分显式换行符与自动折行，确定窗口缩放造成的行数压缩、展开和多余行缓冲释放规则。后续验证光标、命令草稿和滚屏内容在缩放前后的对应关系。当前 TTY0 在会话启动时按屏幕尺寸建立网格，尺寸改变时清屏。GHOST 窗口沿用既有视口规则。
+
+## 已解决的公共需求
+
+[任务间基础消息通信](P01-ServiceFramework/01-a-ipc.md) 已通过 PC 和 Q35 验证。服务可以按实例交换小消息，等待应答或超时。消息按值复制，避免共享请求缓冲区。

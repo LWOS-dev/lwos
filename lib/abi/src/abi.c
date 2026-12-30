@@ -19,6 +19,19 @@ extern char __bss_start[], __bss_end[];
 
 int abi_init(void);
 
+/* Boot binding is made by the resident provider before tasks run. Copy its
+ * operations, never a pointer to a GUI task's memory. */
+static LW_HID_SOURCE hid;
+static int hid_bind(const LW_HID_SOURCE *source) {
+    if (!source || !source->poll || !source->position || !source->wait || hid.poll)
+        return -1;
+    hid=*source;
+    return 0;
+}
+static const LW_HID_SOURCE *hid_get(void) {
+    return hid.poll ? &hid : 0;
+}
+
 /* 启动阶段探测并注册; 后续 AHCI 可在这里追加注册步骤。 */
 static void disk_probe(void) {
     blkdev_reset();
@@ -87,7 +100,10 @@ const PVOID lw_abi[LW_SLOT_COUNT] __attribute__((section(".abi"), used, aligned(
     [LW_SLOT_BLK_GET]           = (PVOID)blkdev_get,
 
     [LW_SLOT_RESV_ENTRY]        = (PVOID)binfo_dump,
-    [LW_SLOT_TRAMP_CALL]        = (PVOID)tramp_call
+    [LW_SLOT_TRAMP_CALL]        = (PVOID)tramp_call,
+    [LW_SLOT_HID_TAG]           = (PVOID)LW_HID_V1,
+    [LW_SLOT_HID_BIND]          = (PVOID)hid_bind,
+    [LW_SLOT_HID_GET]           = (PVOID)hid_get
 };
 
 /* 自己清自己的 bss, 调用方不需要知道 ABI.BIN 的内存布局 */

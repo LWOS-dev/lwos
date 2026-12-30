@@ -72,4 +72,14 @@ def verify(image, prefix, work):
 
 
 if __name__ == '__main__':
-    build(Path(sys.argv[1]), Path(sys.argv[2]))
+    if sys.argv[1] == '--from-system':
+        from part_lab import create
+        target = Path(sys.argv[3])
+        with tempfile.TemporaryDirectory(dir=target.parent) as work:
+            lab = Path(work) / 'lab.img'
+            layout = Path(work) / 'layout.img'
+            create(Path(sys.argv[2]), lab)
+            build(lab, layout)
+            layout.replace(target)
+    else:
+        build(Path(sys.argv[1]), Path(sys.argv[2]))

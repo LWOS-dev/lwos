@@ -113,32 +113,31 @@ static void net_irq(PISR_FRAME frame) {
 }
 
 static int find_device(void) {
-    for (unsigned b=0;b<256;b++)for (unsigned d=0;d<32;d++) {
-        DWORD id=lw_pci_read(b,d,0,0);
-        if ((id&0xffff)==0xffff)continue;
-        unsigned functions=(lw_pci_read(b,d,0,0x0c)&0x800000) ? 8 : 1;
-        for (unsigned f=0;f<functions;f++) {
-            DWORD pci_id=lw_pci_read(b,d,f,0);
-            if (pci_id!=0x100e8086u && pci_id!=0x10f58086u)continue;
-            info.pci_id=pci_id;info.bdf=(b<<16)|(d<<8)|f;
-            DWORD address=lw_pci_read(b,d,f,0x10);
-            DWORD line=lw_pci_read(b,d,f,0x3c);
-            info.bar=address;info.irq=line&0xff;
-            info.problem=LW_NET_BAD_BAR;
-            if ((address&7) || !(address&~15u))continue;
-            DWORD candidate=line&0xff;
-            info.problem=LW_NET_BAD_IRQ;
-            if (!((line>>8)&0xff))continue;
-            if (candidate<3 || candidate>=12 || candidate==8)continue;
-            ISR_HANDLER old=resman_isr_get_handler(0x20+candidate);
-            info.problem=LW_NET_IRQ_BUSY;
-            if (old && old!=net_irq)continue; /* No shared IRQ dispatcher yet. */
-            bus=b;dev=d;fn=f;bar=address&~15u;irq=candidate;
-            info.bar=bar;info.problem=LW_NET_OK;
-            return 0;
-        }
+    RM_PCI_DEVICE device;
+    for (DWORD index=0;;index++) {
+        int rc=resman_device(index,0,&device);
+        if (rc<=0) return rc ? rc : RM_ERR_NOT_READY;
+        DWORD pci_id=device.pci_id;
+        if (pci_id!=0x100e8086u && pci_id!=0x10f58086u) continue;
+        unsigned b=device.bus,d=device.dev,f=device.fn;
+        if (lw_pci_read(b,d,f,0)!=pci_id) continue;
+        info.pci_id=pci_id;info.bdf=(b<<16)|(d<<8)|f;
+        DWORD address=lw_pci_read(b,d,f,0x10);
+        DWORD line=lw_pci_read(b,d,f,0x3c);
+        info.bar=address;info.irq=line&0xff;
+        info.problem=LW_NET_BAD_BAR;
+        if ((address&7) || !(address&~15u))continue;
+        DWORD candidate=line&0xff;
+        info.problem=LW_NET_BAD_IRQ;
+        if (!((line>>8)&0xff))continue;
+        if (candidate<3 || candidate>=12 || candidate==8)continue;
+        ISR_HANDLER old=resman_isr_get_handler(0x20+candidate);
+        info.problem=LW_NET_IRQ_BUSY;
+        if (old && old!=net_irq)continue; /* No shared IRQ dispatcher yet. */
+        bus=b;dev=d;fn=f;bar=address&~15u;irq=candidate;
+        info.bar=bar;info.problem=LW_NET_OK;
+        return 0;
     }
-    return RM_ERR_NOT_READY;
 }
 
 static DWORD pci_read(BYTE off) {
