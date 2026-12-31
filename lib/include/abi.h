@@ -18,6 +18,10 @@
 #include "dev/blockdev.h"
 #include "hid.h"
 
+#define LW_PIO_V1 0x314f4950u
+#define LW_VOLUME_V1 0x314c4f56u
+typedef struct { DWORD device, slot; } LW_VOLUME_CONFIG;
+
 #define LW_ABI_MAGIC 0x4241574cu    /* "LWAB" */
 #define LW_ABI_BASE  0x00100000u
 
@@ -100,6 +104,11 @@ enum {
     LW_SLOT_HID_TAG,
     LW_SLOT_HID_BIND,
     LW_SLOT_HID_GET,
+    LW_SLOT_VOLUME_TAG,
+    LW_SLOT_VOLUME_CONFIG,
+    LW_SLOT_KBD_HANDOFF,
+    LW_SLOT_PIO_TAG,
+    LW_SLOT_PIO_ACTIVE,
     LW_SLOT_COUNT
 };
 

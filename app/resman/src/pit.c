@@ -61,7 +61,13 @@ void timer_irq(PISR_FRAME frame) {
      * at the 1 ms timer rate, while ordinary preemption stays around 10 ms.
      */
     lw_outb(0x20,0x20);
-    if (woke || preempt)task_schedule();
+    /* Defer only the task switch, never the timer or device interrupt. */
+    static int deferred;
+    if (woke || preempt || deferred) {
+        deferred=lw_abi_base[LW_SLOT_PIO_TAG]==(PVOID)LW_PIO_V1 &&
+                 *(volatile DWORD *)lw_abi_base[LW_SLOT_PIO_ACTIVE];
+        if (!deferred) task_schedule();
+    }
 }
 static DWORD lock(void) {
     DWORD flags;

@@ -47,7 +47,8 @@ static PVOID alloc(DWORD n,DWORD alignment,DWORD tag) {
 }
 static int dealloc(PVOID p) {assert(p && allocated);allocated--;free(p);return 0;}
 static PBLKDEV block(DWORD index) {assert(!index);return &disk;}
-int fs_mount(PFS_VOLUME v,PBLKDEV d) {assert(d==&disk);v->mounted=1;return 0;}
+int fs_mount_partition(PFS_VOLUME v,PBLKDEV d, DWORD slot) {
+    assert(slot==0);assert(d==&disk);v->mounted=1;return 0;}
 int fs_file_open(PFS_VOLUME v,PCSTR p,PFS_FILE f) {
     (void)f;assert(v->mounted && !strcmp(p,"/BIN/DATA.BIN"));file_pos=0;
     return exists ? 0 : FS_ERR_NOT_FOUND;

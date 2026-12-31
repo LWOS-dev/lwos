@@ -22,3 +22,5 @@ $(ABI_ELF): $(ABI_OBJS) $(KERN_LIB_OBJS) $(ABI_DIR)/abi.ld
 
 FSROOT_FILES += $(FSROOT)/ABI.BIN
 $(FSROOT)/ABI.BIN: $(ABI_BIN)
+
+$(BUILD_DIR)/$(ABI_DIR)/abi.o: $(ABI_DIR)/include/volume_config.h lib/include/abi.h

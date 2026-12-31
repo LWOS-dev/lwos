@@ -2,7 +2,7 @@
 
 [专题索引](../00-index.md) · 2026-12-30 · 根据各专题记录整理。S3-02-01 指 [Connection 的第 01 份记录](01-a-baseline.md)，对应 A 阶段。下文用 02-B1 等标记里程碑。P 编号表示立项次序。
 
-**当前进展为 [P01 PCI 登记](../P01-ServiceFramework/05-pci.md)。** P04 的布局证据保留给 P02-C。设备发现不依赖实机迁移。[TTY 评估](../P01-ServiceFramework/06-tty.md) 关联 02-D2。
+**[P01-B/C](../P01-ServiceFramework/10-services.md) 已通过模拟验证，[P01-D 已交还，B1–C2 模拟验证通过](02-ipv4.md)。** 下文保留原暂停路径。 P04 的布局证据保留给 P02-C。设备发现不依赖实机迁移。[TTY 评估](../P01-ServiceFramework/06-tty.md) 关联 02-D2。
 
 ## 1 · 从网络实验追到分区管理
 

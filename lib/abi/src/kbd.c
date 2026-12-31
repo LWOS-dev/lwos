@@ -285,6 +285,8 @@ BYTE kbd_mods() { return mods; } // dir
 
 static void set_leds();
 
+void kbd_handoff(void) { mods=e0_pending=e1_skip=0; }
+
 void kbd_reset_state() {
     mods = 0;
     e0_pending = 0;

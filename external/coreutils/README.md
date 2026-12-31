@@ -309,3 +309,7 @@ rm -- -OLD.TXT
 拒绝删除根目录、当前目录及其父目录，也拒绝只读项。
 支持 FAT32 长文件名，删除前校验关联目录项，最多递归 64 层目录。删除会回收数据簇并同步，
 中途失败时可能已有部分内容被删除，不会回滚。
+
+### SERVICE
+
+在 RESMAN v5 及以上运行 `service list` 查看静态服务表。TASK 为 0 表示当前没有关联的活动任务。STAGE 与 CODE 保存失败原因。正式版未配置后台服务时显示 `No configured services`，TTY0 宿主单独启动。详见 [P01-B/C](../../spec3/P01-ServiceFramework/10-services.md)。

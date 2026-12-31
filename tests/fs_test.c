@@ -1,7 +1,7 @@
 /* Linux host test: project headers intentionally replace libc string/stdint.
  * Build with -fno-builtin; use only the few declared host I/O functions below.
  */
-#include "fs.h"
+#include "default_volume.h"
 #include "mem.h"
 #include "string.h"
 
@@ -77,6 +77,80 @@ static void fixture(void) {
     printf("FAIL line %d: %s\n", __LINE__, #expr); return 1; \
 } } while (0)
 
+/* Two devices, each with two partitions exposing distinct data at /ID. */
+static BLKDEV disks[2];
+static PVOID slots[LW_SLOT_COUNT];
+PVOID *lw_abi_base = slots;
+static PBLKDEV get_disk(BYTE index) { return index < 2 ? &disks[index] : 0; }
+
+static int disk_read(PBLKDEV d, QWORD lba, DWORD count, PVOID out) {
+    PBYTE b = out;
+    if (count != 1) return -1;
+    if (!lba) {
+        memcpy(b, mbr, 512);
+        PBYTE entry = b + 0x1be;
+        put32(entry+12, 90000);
+        memcpy(entry+16, entry, 16);
+        put32(entry+24, 102048);
+        return 0;
+    }
+    int second = lba >= 102048;
+    if (second) lba -= 100000;
+    if (lba == 3680) {
+        memzero(b,512);
+        memcpy(b,"ID         ",11);
+        b[11]=0x20;
+        put16(b+26,3);
+        put32(b+28,1);
+        return 0;
+    }
+    if (lba == 3681) {
+        memzero(b,512);
+        b[0]='A'+2*(d==disks+1)+second;
+        return 0;
+    }
+    return test_read(d,lba,count,out);
+}
+
+static int check_id(PFS_VOLUME fs, BYTE expected) {
+    FS_FILE file={0};
+    BYTE value=0;
+    DWORD n=0;
+    CHECK(!fs_file_open(fs,"/ID",&file));
+    CHECK(!fs_file_read(&file,&value,1,&n) && n==1 && value==expected);
+    fs_file_close(&file);
+    return 0;
+}
+
+static int selection(void) {
+    FS_VOLUME fs;
+    LW_VOLUME_CONFIG config={0,0};
+    CHECK(lw_mount_default(&fs)==FS_ERR_IO && !fs.mounted);
+    disks[0]=disks[1]=device;
+    disks[0].read=disks[1].read=disk_read;
+    slots[LW_SLOT_BLK_GET]=(PVOID)get_disk;
+    CHECK(!lw_mount_default(&fs) && !check_id(&fs,'A'));
+    slots[LW_SLOT_VOLUME_TAG]=(PVOID)LW_VOLUME_V1;
+    slots[LW_SLOT_VOLUME_CONFIG]=&config;
+    config.device=1;
+    CHECK(!lw_mount_default(&fs) && !check_id(&fs,'C'));
+    config.slot=2;
+    CHECK(!lw_mount_default(&fs) && !check_id(&fs,'D'));
+    CHECK(!fs_mount_partition(&fs,disks,2) && !check_id(&fs,'B'));
+    CHECK(!fs_mount(&fs,disks) && !check_id(&fs,'A'));
+    config.slot=3;
+    CHECK(lw_mount_default(&fs)==FS_ERR_FORMAT && !fs.mounted);
+    config.device=2;
+    CHECK(lw_mount_default(&fs)==FS_ERR_IO && !fs.mounted);
+    CHECK(fs_mount_range(&fs,disks,2048,89999)==FS_ERR_FORMAT);
+    CHECK(fs_mount_range(&fs,disks,2048,300000)==FS_ERR_FORMAT);
+    disks[0].sectors=0x200000000ull;
+    CHECK(fs_mount_range(&fs,disks,2048,0xffffffffu)==FS_ERR_FORMAT);
+    CHECK(!fs_mount_range(&fs,disks,102048,90000) && !check_id(&fs,'B'));
+    slots[LW_SLOT_VOLUME_CONFIG]=0;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     FS_VOLUME first = {0}, second = {0};
     SFT_T e;
@@ -84,6 +158,7 @@ int main(int argc, char **argv) {
     CHECK(fs_lookup(&first, "/RES/README.TXT", &e) == FS_ERR_NOT_MOUNTED);
     CHECK(fs_mount(&first, 0) == FS_ERR_IO);
     fixture();
+    CHECK(!selection());
     CHECK(fs_mount(&first, &device) == 0);
     CHECK(fs_mount(&second, &device) == 0);
     CHECK(fs_mount_partition(&second,&device,2)==FS_ERR_FORMAT && !second.mounted);

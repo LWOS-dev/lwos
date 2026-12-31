@@ -6,6 +6,7 @@
 
 /* Caller owns the loaded image until unload or successful task creation. */
 int lw_app_load(PBLKDEV device, PCSTR path, PRM_IMAGE *out);
+int lw_app_load_partition(PBLKDEV device, DWORD slot, PCSTR path, PRM_IMAGE *out);
 
 /* Load an LWP EXE from a filesystem path and create a background task.
  * Caller initializes rm_base and serializes filesystem/device access.
@@ -20,5 +21,6 @@ int lw_app_load(PBLKDEV device, PCSTR path, PRM_IMAGE *out);
  * task_id must point to an unused output variable, not a live task handle.
  */
 int lw_app_launch(PBLKDEV device, PCSTR path, PCLW_ENV env, PDWORD task_id);
+int lw_app_launch_partition(PBLKDEV device, DWORD slot, PCSTR path, PCLW_ENV env, PDWORD task_id);
 
 #endif

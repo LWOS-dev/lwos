@@ -1,3 +1,4 @@
+#include "default_volume.h"
 #include "stdio.h"
 #include "abi.h"
 #include "fs.h"
@@ -55,7 +56,7 @@ static int print_row(PCBYTE bytes,DWORD count,DWORD offset,const XXD_OPTIONS *op
 static int dump_file(PCSTR path,const XXD_OPTIONS *options) {
     FS_VOLUME volume={0};FS_FILE file={0};
     BYTE row[64];DWORD filled=0,offset=options->start,remaining=options->length;
-    int rc=fs_mount(&volume,lw_blk_get(0));
+    int rc=lw_mount_default(&volume);
     if (rc)return rc;
     rc=fs_file_open(&volume,path,&file);
     if (rc)return rc;

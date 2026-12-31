@@ -1,3 +1,4 @@
+#include "default_volume.h"
 /* Byte-oriented command editor. Written locally; shares ed's terminal adapter,
  * not its line-oriented text representation (NUL/newline are ordinary bytes).
  */
@@ -55,7 +56,7 @@ static void undo(HED *e) {
 static int load(HED *e,const char *name) {
     FS_VOLUME volume={0};FS_FILE file={0};char resolved[256];
     int rc=path(name,resolved);
-    if (!rc)rc=fs_mount(&volume,lw_blk_get(0));
+    if (!rc)rc=lw_mount_default(&volume);
     if (!rc)rc=fs_file_open(&volume,resolved,&file);
     if (rc==FS_ERR_NOT_FOUND) {
         strcpy(e->name,resolved);
@@ -82,7 +83,7 @@ static int load(HED *e,const char *name) {
 static int save(HED *e,const char *name) {
     char resolved[256];FS_VOLUME volume={0};FS_REPLACE update={0};
     int rc=path(*name ? name : e->name,resolved);
-    if (!rc)rc=fs_mount(&volume,lw_blk_get(0));
+    if (!rc)rc=lw_mount_default(&volume);
     if (!rc)rc=fs_replace_begin_parents(&volume,resolved,&update);
     if (rc)return rc;
     e->dirty=1;

@@ -1,3 +1,4 @@
+#include "default_volume.h"
 /* monitor 的文件系统实验命令; FAT32 实现在 lib/src/fs.c。 */
 #include "fs_monitor.h"
 #include "abi.h"
@@ -10,7 +11,7 @@ static void print_field(PCSTR s, int width) {
 int fs_init(PFS_VOLUME fs) {
     lw_puts("FILESYSTEM DETECT\n\r");
     lw_disk_probe();
-    int status = fs_mount(fs, lw_blk_get(0));
+    int status = lw_mount_default(fs);
     if (!status)
         lw_puts("FAT32 READY\n\r");
     return status;

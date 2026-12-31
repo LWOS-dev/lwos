@@ -27,7 +27,8 @@ int cat_putchar(int ch) {
 static PBLKDEV get_device(DWORD index) {
     assert(index==0);return &device;
 }
-int fs_mount(PFS_VOLUME volume,PBLKDEV dev) {
+int fs_mount_partition(PFS_VOLUME volume,PBLKDEV dev, DWORD slot) {
+    assert(slot==0);
     assert(dev==&device);mounts++;
     if (mode==1)return FS_ERR_IO;
     volume->mounted=1;return 0;

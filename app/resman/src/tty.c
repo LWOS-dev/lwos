@@ -5,7 +5,7 @@
 /* Single persistent console. No window IDs, video addresses or caller buffers
  * in the terminal state. Only the attachment owns the optional HID route. */
 static WORD initial_cells[TTY_CELLS];
-static TTY_SCREEN tty0={0,TTY_COLS,TTY_ROWS,TTY_CELLS,initial_cells};
+TTY_SCREEN tty0={0,TTY_COLS,TTY_ROWS,TTY_CELLS,initial_cells};
 static int keys[TTY_QUEUE];
 static DWORD head, used, owner, generation, handle, local;
 
@@ -81,15 +81,17 @@ static int detach(DWORD token) {
 
 /* A single attached task is both the test client and presenter in v1.
  * No IRQ or other task writes to the cell array or the key ring. */
+void resman_tty_discard(void) { head=used=0; }
+
 static int feed(DWORD token, int key) {
-    if (!resman_tty_owns(token)) return RM_ERR_NOT_READY;
+    if (!resman_tty_owns(token) || !session_input(owner)) return RM_ERR_NOT_READY;
     if (key<0 || key>=VK_LBUTTON) return RM_ERR_ARGUMENT;
     if (used==TTY_QUEUE) return RM_ERR_QUEUE_FULL;
     keys[(head+used++)%TTY_QUEUE]=key;
     return RM_OK;
 }
 static int read_key(DWORD token, int *key) {
-    if (!resman_tty_owns(token)) return RM_ERR_NOT_READY;
+    if (!resman_tty_owns(token) || !session_input(owner)) return RM_ERR_NOT_READY;
     if (!key) return RM_ERR_ARGUMENT;
     if (!used) return 0;
     *key=keys[head];

@@ -470,10 +470,20 @@ int fs_mount_partition(PFS_VOLUME fs, PBLKDEV device, DWORD slot) {
             break;
         }
     }
-    if (!part_lba || !part_sectors || part_lba >= fs->device->sectors ||
-        part_sectors > fs->device->sectors - part_lba)
+    return fs_mount_range(fs, device, part_lba, part_sectors);
+}
+
+int fs_mount_range(PFS_VOLUME fs, PBLKDEV device, DWORD part_lba, DWORD part_sectors) {
+    if (!fs) return FS_ERR_ARGUMENT;
+    memzero(fs, sizeof(*fs));
+    if (!device || !device->read || device->sector_size != sizeof(fs->buffer))
+        return FS_ERR_IO;
+    if (!part_lba || !part_sectors || part_lba >= device->sectors ||
+        part_sectors > device->sectors - part_lba ||
+        (QWORD)part_lba + part_sectors > 0x100000000ull)
         return FS_ERR_FORMAT;
-    err = read_sector(fs, part_lba);
+    fs->device = device;
+    int err = read_sector(fs, part_lba);
     if (err)
         return err;
     if (read16(fs->buffer + 0x1fe) != 0xaa55 || read16(fs->buffer + 0x0b) != 512)

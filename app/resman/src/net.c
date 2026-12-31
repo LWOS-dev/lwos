@@ -98,7 +98,13 @@ static void net_irq(PISR_FRAME frame) {
             barrier();
             DWORD len=rx[rx_cur].info&0xffff,next=(head+1)%N;
             if ((status&3)==3 && !(status&0xff00) && len>=14 && len<=LW_NET_FRAME_MAX &&
-                rx_buffers[rx_cur][12]==0x88 && rx_buffers[rx_cur][13]==0xb5 && next!=tail) {
+#ifdef RM_NETWORK
+                rx_buffers[rx_cur][12]==0x08 &&
+                (rx_buffers[rx_cur][13]==0x00 || rx_buffers[rx_cur][13]==0x06) &&
+#else
+                rx_buffers[rx_cur][12]==0x88 && rx_buffers[rx_cur][13]==0xb5 &&
+#endif
+                next!=tail) {
                 memcpy(queue[head].data,rx_buffers[rx_cur],len);
                 queue[head].length=len;head=next;net_rx_count++;
                 task_wake_locked(owner,TASK_WAIT_NET);

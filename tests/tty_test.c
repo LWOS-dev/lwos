@@ -5,6 +5,7 @@
 TASK task[TASK_MAX];
 PTASK current_task;
 static DWORD keyboard_owner;
+int session_input(DWORD id) { (void)id; return 1; }
 static WORD storage[132*43];
 PVOID kmalloc(int size) { return (unsigned)size<=sizeof(storage) ? storage : 0; }
 void kfree(PVOID ptr) { assert(ptr==storage); }

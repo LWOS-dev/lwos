@@ -15,6 +15,11 @@
 #include "pci.h"
 #include "dev/ata.h"
 
+#include "volume_config.h"
+_Static_assert(LW_DEFAULT_DEVICE < BLKDEV_MAX_DEVICES && LW_DEFAULT_DEVICE >= 0, "device index");
+_Static_assert(LW_DEFAULT_SLOT <= 4 && LW_DEFAULT_SLOT >= 0, "MBR slot");
+static const LW_VOLUME_CONFIG default_volume = { LW_DEFAULT_DEVICE, LW_DEFAULT_SLOT };
+
 extern char __bss_start[], __bss_end[];
 
 int abi_init(void);
@@ -96,6 +101,11 @@ const PVOID lw_abi[LW_SLOT_COUNT] __attribute__((section(".abi"), used, aligned(
     [LW_SLOT_DISK_WRITE]        = (PVOID)ata_write,
     [LW_SLOT_DISK_STRERROR]     = (PVOID)ata_strerror,
 
+    [LW_SLOT_PIO_TAG]           = (PVOID)LW_PIO_V1,
+    [LW_SLOT_PIO_ACTIVE]        = (PVOID)&ata_pio_active,
+    [LW_SLOT_KBD_HANDOFF]       = (PVOID)kbd_handoff,
+    [LW_SLOT_VOLUME_TAG]        = (PVOID)LW_VOLUME_V1,
+    [LW_SLOT_VOLUME_CONFIG]     = (PVOID)&default_volume,
     [LW_SLOT_BLK_COUNT]         = (PVOID)blkdev_count,
     [LW_SLOT_BLK_GET]           = (PVOID)blkdev_get,
 

@@ -1,3 +1,4 @@
+#include "default_volume.h"
 /*
 SMCE — Symbolic Machine Code Editor
 用于机器码的符号化、易读表达，不作为大型项目构建使用的编译器。
@@ -365,7 +366,7 @@ int main(int argc, char** argv) {
         return RM_ERR_ARGUMENT;
     }
     printf("path=\"%s\"\n",path);
-    rc=fs_mount(&volume,lw_blk_get(0));
+    rc=lw_mount_default(&volume);
     if (rc)return rc;
     rc=fs_file_open(&volume,path,&file);
     if (rc)return rc;

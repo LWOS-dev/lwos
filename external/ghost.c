@@ -1,3 +1,4 @@
+#include "default_volume.h"
 // gui host
 #include "abi.h"
 #include "resman.h"
@@ -126,7 +127,9 @@ static void launch_window(int is_blank, int activate) {
     while (window->task) window++;
     DWORD task;
     PCSTR path = is_blank ? "/BLANK.EXE" : "/CCP.EXE";
-    if (lw_app_launch(lw_blk_get(0), path, 0, &task) != RM_OK) {
+    DWORD slot;
+    PBLKDEV device=lw_default_device(&slot);
+    if (lw_app_launch_partition(device,slot, path, 0, &task) != RM_OK) {
         error_message = "Window launch failed";
         return;
     }
@@ -224,6 +227,10 @@ int lwp_main(const LW_ENV *env) {
     if (!LW_HAS_HID()) return RM_ERR_ABI;
     const LW_HID_SOURCE *input=lw_hid_get();
     if (!input) return RM_ERR_NOT_READY;
+    SESSION_INFO info;
+    int managed=rm_version && rm_version()>=6 && rm_session && !rm_session->query(0,&info)
+        && info.foreground>=0;
+    if (managed && rm_session->role()!=SESSION_GHOST) return RM_ERR_NOT_READY;
     int rc=gui_open(&display);
     if (rc!=RM_OK)return rc;
     if (rm_text_host(1)!=RM_OK) {
@@ -237,8 +244,24 @@ int lwp_main(const LW_ENV *env) {
     int running=1;
     int pointer_pressed=0;
     launch_window(0, 0);
+    DWORD epoch=0;
+    if (managed && (!count || rm_session->ready())) {
+        rm_text_host(0);
+        gui_close(&display);
+        return RM_ERR_NOT_READY;
+    }
     while (running) {
         int key;
+        if (managed) {
+            rm_session->query(0,&info);
+            if (info.owner!=info.task) { input->wait(); continue; }
+            if (epoch!=info.epoch) {
+                epoch=info.epoch;
+                drag.window=0;
+                pressed_close=0;
+                pointer_pressed=0;
+            }
+        }
         if (!drag.window) update_windows();
         while ((key=input->poll())!=VK_NONE) {
             if (pressed_close) {
@@ -303,6 +326,11 @@ int lwp_main(const LW_ENV *env) {
             if (key==(VK_LBUTTON|VK_KEYUP)) pointer_pressed=0;
         }
         input->position(&pos);
+        if (managed) {
+            DWORD frame=rm_session->begin();
+            if (!frame) continue;
+            if (frame!=epoch) { rm_session->end(0); continue; }
+        }
         if (drag.window) {
             draw_preview(pos);
         } else {
@@ -310,6 +338,7 @@ int lwp_main(const LW_ENV *env) {
             gui_draw_pointer(pos.x,pos.y,pointer_pressed,&display);
             gui_present(&display);
         }
+        if (managed) rm_session->end(1);
         if (running) {
             if (count)asm volatile("sti; hlt":::"memory");
             else input->wait();

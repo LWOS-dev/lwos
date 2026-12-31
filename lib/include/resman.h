@@ -5,6 +5,7 @@
 #include "keys.h"
 #include "hid.h"
 #include "tty.h"
+#include "session.h"
 #include "window.h"
 
 #define LW_RM_BASE 0x00180000u
@@ -78,6 +79,9 @@ enum {
     LW_RM_SLOT_IPC_RECV,
     LW_RM_SLOT_DEVICE,
     LW_RM_SLOT_TTY,
+    LW_RM_SLOT_SERVICE_GET,
+    LW_RM_SLOT_SERVICE_READY,
+    LW_RM_SLOT_SESSION,
     LW_RM_SLOT_COUNT
 };
 
@@ -176,6 +180,7 @@ typedef struct {
 } RM_PCI_DEVICE;
 #define rm_device RM_CALL(LW_RM_SLOT_DEVICE, int (*)(DWORD, int, RM_PCI_DEVICE *))
 
+#define rm_session ((const SESSION_OPS *)rm_base[LW_RM_SLOT_SESSION])
 #define rm_tty ((const TTY_OPS *)rm_base[LW_RM_SLOT_TTY])
 #define rm_version              RM_CALL(LW_RM_SLOT_VERSION,         DWORD (*)(void))
 /* Page-granular, uninitialized memory. size > 0; align=0 or power-of-two
@@ -205,6 +210,18 @@ typedef struct {
     DWORD cookie;
     DWORD value;
 } RM_MESSAGE;
+/* v5. Index is stable for this boot. A task reports only its own readiness. */
+enum { SVC_PENDING, SVC_STARTING, SVC_READY, SVC_FAILED, SVC_SKIPPED, SVC_LOST };
+enum { SVC_NONE, SVC_LOAD, SVC_CREATE, SVC_TIMEOUT, SVC_EARLY_EXIT,
+       SVC_EXIT, SVC_DEPENDENCY };
+typedef struct {
+    CHAR name[16];
+    DWORD state, stage;
+    int code;
+    DWORD task_id, started, ready, changed;
+} RM_SERVICE;
+#define rm_service_get RM_CALL(LW_RM_SLOT_SERVICE_GET, int (*)(DWORD, RM_SERVICE *))
+#define rm_service_ready RM_CALL(LW_RM_SLOT_SERVICE_READY, int (*)(void))
 #define rm_ipc_endpoint RM_CALL(LW_RM_SLOT_IPC_ENDPOINT, int (*)(DWORD, PDWORD))
 #define rm_ipc_send RM_CALL(LW_RM_SLOT_IPC_SEND, int (*)(DWORD, const RM_MESSAGE *))
 #define rm_ipc_recv RM_CALL(LW_RM_SLOT_IPC_RECV, int (*)(RM_MESSAGE *, DWORD))

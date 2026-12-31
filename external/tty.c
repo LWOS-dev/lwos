@@ -1,3 +1,4 @@
+#include "default_volume.h"
 /* Exclusive framebuffer host for a synchronous CCP session on TTY0. */
 #include "app.h"
 #include "abi.h"
@@ -7,7 +8,8 @@
 PVOID *lw_abi_base, *rm_base;
 static TTY_SCREEN screen, previous;
 static DWORD base, pitch, width, height;
-static DWORD token;
+static DWORD token, epoch;
+static int managed;
 static const LW_HID_SOURCE *input;
 
 enum { CELL_W=8, CELL_H=16 };
@@ -47,7 +49,16 @@ static void render(void) {
 
 static int present(void) {
     int rc=rm_tty->snapshot(token,&screen);
-    if (!rc)render();
+    if (!rc) {
+        DWORD frame=managed ? rm_session->begin() : 1;
+        if (!frame) return 0;
+        if (frame!=epoch) {
+            for (DWORD i=0;i<screen.capacity;i++) previous.cells[i]=~screen.cells[i];
+            epoch=frame;
+        }
+        render();
+        if (managed) rm_session->end(1);
+    }
     return rc;
 }
 
@@ -60,10 +71,12 @@ static int readkey(void) {
         while ((key=input->poll())!=VK_NONE) {
             if (key>=VK_LBUTTON)continue;
             if (key==VK_ESC)return -1;
+            if (managed) return key;
             if (rm_tty->feed(token,key) || rm_tty->read(token,&key)!=1)return -1;
             return key;
         }
         input->wait();
+        if (managed && present())return -1;
     }
 }
 
@@ -82,7 +95,9 @@ static LW_TTY_CONSOLE console={.readkey=readkey,.put=put,.cursor=cursor,.move=mo
 
 static int shell(PCLW_ENV env) {
     PRM_IMAGE image;
-    int rc=lw_app_load(lw_blk_get(0),"/CCP.EXE",&image);
+    DWORD slot;
+    PBLKDEV device=lw_default_device(&slot);
+    int rc=lw_app_load_partition(device,slot,"/CCP.EXE",&image);
     if (rc)return rc;
     LW_ENV child={.version=LW_ENV_VERSION,.size=sizeof(LW_ENV),
         .abi=env->abi,.rm=env->rm,
@@ -119,12 +134,13 @@ int lwp_main(PCLW_ENV env) {
     if (!LW_HAS_HID() || !rm_version || rm_version()<4 || !rm_tty) return RM_ERR_ABI;
     input=lw_hid_get();
     if (!input || lw_gfx_is_live()) return RM_ERR_NOT_READY;
-    int rc=rm_tty->attach(TTY_LOCAL_INPUT,&token);
+    managed=rm_version()>=6 && rm_session && rm_session->role()==SESSION_TTY;
+    int rc=rm_tty->attach(managed ? 0 : TTY_LOCAL_INPUT,&token);
     if (rc) return rc;
     rc=open_display();
     if (!rc) {
         rc=prepare_screen(env);
-        lw_gfx_exit();
+        if (!managed) lw_gfx_exit();
     }
     rm_tty->detach(token);
     return rc;

@@ -15,6 +15,7 @@ static const DWORD palette[16]={
     0x555555,0x5555ff,0x55ff55,0x55ffff,0xff5555,0xff55ff,0xffff55,0xffffff
 };
 
+static int shared_mode;
 int gui_open(GUI_DISPLAY *display) {
     if (!display)return RM_ERR_ARGUMENT;
     if (display->backbuffer)return RM_ERR_NOT_READY;
@@ -26,7 +27,8 @@ int gui_open(GUI_DISPLAY *display) {
     PVOID buffer=rm_alloc(pitch*height,4,0);
     if (!buffer)return RM_ERR_MEMORY;
     memzero(buffer,(int)(pitch*height));
-    if (lw_gfx_enter()!=0) {
+    shared_mode=rm_version && rm_version()>=6 && rm_session && rm_session->role()==SESSION_GHOST;
+    if (shared_mode ? !lw_gfx_is_live() : lw_gfx_enter()!=0) {
         rm_free(buffer);
         return RM_ERR_NOT_READY;
     }
@@ -42,7 +44,7 @@ int gui_open(GUI_DISPLAY *display) {
 
 void gui_close(GUI_DISPLAY *display) {
     if (!display || !display->backbuffer)return;
-    lw_gfx_exit();
+    if (!shared_mode) lw_gfx_exit();
     rm_free(display->backbuffer);
     set_bb(0);
     set_fb(0);

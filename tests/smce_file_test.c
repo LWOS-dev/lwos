@@ -7,11 +7,11 @@
 static FS_VOLUME mounted;
 static int mount_error;
 int smce_mount(PFS_VOLUME fs,PBLKDEV device);
-#define fs_mount smce_mount
+#define fs_mount_partition(fs,dev,slot) smce_mount(fs,dev)
 #define main smce_main
 #include "../external/smce.c"
 #undef main
-#undef fs_mount
+#undef fs_mount_partition
 
 PVOID *lw_abi_base;
 PCLW_ENV lw_env;

@@ -2,11 +2,11 @@
 
 [依赖分支网络与返回条件](dependencies.md)
 
-作者目标是宿主机普通用户可连接 LWOS，无需 sudo、调整用户组或授予额外能力，最终支持 FTP、SSH 和远程桌面。以下为 AI 提出的实验路线。沿用原有宿主向 LWOS 推文件的方向，首选宿主运行标准客户端、LWOS 提供服务。作者接受复用现有标准的方向。[A · 无特权网络基线](01-a-baseline.md) 已通过，B1 起待验证。
+作者目标是宿主机普通用户可连接 LWOS，无需 sudo、调整用户组或授予额外能力，最终支持 FTP、SSH 和远程桌面。以下为 AI 提出的实验路线。沿用原有宿主向 LWOS 推文件的方向，首选宿主运行标准客户端、LWOS 提供服务。作者接受复用现有标准的方向。[A · 无特权网络基线](01-a-baseline.md) 已通过。
 
-## 暂停点 · A 已通过，B1 待恢复
+## 当前进度 · B1–C2 模拟验证通过
 
-转入 [P01 · ServiceFramework](../P01-ServiceFramework/00-index.md)，先验证常驻任务如何启动并报告就绪。恢复 B1 时，以网络栈作为首个实际后台服务，复跑 A2、A3。A2 的 NETRECV 与新服务分次启动，避免争用网卡。
+[P01-D 交还与 IPv4 实验](02-ipv4.md) 已实现 NETWORK 常驻服务、ARP、ICMP、UDP、TCP 和独立目录 FTP。运行 `make run-connection` 进入实验镜像，`make test-connection` 验证 PC、Q35。下一步 D1 先评估随机源、主机密钥与 SSH 库。下文保留原路线和估算。
 
 ## 起点与边界
 

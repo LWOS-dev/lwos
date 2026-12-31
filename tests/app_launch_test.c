@@ -9,7 +9,8 @@ static LW_ENV environment;
 static BYTE buffer[128], image_token;
 static int fail, freed, unloaded, closed, caption_set;
 static DWORD length;
-int fs_mount(PFS_VOLUME fs, PBLKDEV d) {
+int fs_mount_partition(PFS_VOLUME fs, PBLKDEV d, DWORD slot) {
+    assert(slot==0);
     (void)fs; assert(d==&device); return fail==1 ? FS_ERR_IO : 0;
 }
 int fs_file_open(PFS_VOLUME fs, PCSTR path, PFS_FILE file) {

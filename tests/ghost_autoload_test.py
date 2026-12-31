@@ -148,11 +148,16 @@ def check_multiwindow(base, qmp, word, memory, wait_for, key):
 
 
 def check(machine, scenario):
+    RM = symbols('resman-service' if scenario == 'service' else 'resman')
     with tempfile.TemporaryDirectory(prefix='lwcnc-autoload-') as directory:
         work = Path(directory)
         disk = work / 'disk.img'
         shutil.copyfile(ROOT / 'lwcnc.img', disk)
         partition = f'{disk}@@{2048 * 512}'
+        if scenario == 'service':
+            for source, dest in [('bin/resman-service.bin','RESMAN.BIN'),
+                                 ('build/tests/service_probe.exe','SVC.EXE')]:
+                subprocess.run(['mcopy','-o','-i',partition,str(ROOT/source),'::/'+dest],check=True)
         if scenario == 'missing':
             subprocess.run(['mdel', '-i', partition, '::/GHOST.EXE'], check=True)
         elif scenario in ('invalid', 'return', 'ipc'):
@@ -237,7 +242,7 @@ def check(machine, scenario):
                     time.sleep(.15)
 
                 qmp('qmp_capabilities')
-                if scenario in ('normal', 'text', 'text-conflict', 'multiwindow'):
+                if scenario in ('normal', 'text', 'text-conflict', 'multiwindow', 'service'):
                     wait_for(lambda: word(RM['keyboard_owner']) == 1 and state(0) == 4)
                     wait_for(lambda: state(1) in (2, 3, 4))
                     assert memory(RM['task'] + 168 + 8, 10) == b'GHOST.EXE\0'
@@ -388,6 +393,29 @@ def check(machine, scenario):
                         wait_for(lambda: word(focus) == 0)
                     if scenario == 'multiwindow':
                         check_multiwindow(base, qmp, word, memory, wait_for, key)
+                    if scenario == 'service':
+                        import struct
+                        def rows():
+                            return list(struct.iter_unpack('<16sIIiIIII',memory(RM['services'],44*13)))
+                        def settled():
+                            r=rows()
+                            return r[1][1]==2 and not r[7][4] and r[10][1]==5 and not r[10][4]
+                        try:
+                            wait_for(settled)
+                        finally:
+                            r=rows()
+                            print(machine, [(x[0].rstrip(bytes(1)),*x[1:]) for x in r],flush=True)
+                        assert sum(memory(RM['task']+168*j+8,7)==b'SVCMGR\0'
+                                   for j in range(2,20))==1
+                        assert [x[1] for x in r]==[2,2,2,3,4,3,4,3,4,3,5,3,4]
+                        assert r[2][6]<r[0][6]<r[1][6] and r[1][5]>=r[0][5]+500
+                        assert r[3][2:4]==(1,-7) and r[5][2:4]==(4,17)
+                        assert r[7][2:4]==r[11][2:4]==(3,-8)
+                        assert r[9][2:4]==(5,23) and r[10][2:4]==(6,-2)
+                        assert all(r[j][2]==6 and not r[j][4] for j in (4,6,8,12))
+                        assert sum(state(j)==5 and word(RM['task']+168*j+52)==42
+                                   for j in range(2,20))==2
+                        assert all(state(r[j][4])==4 for j in (0,1,2,11))
                     key('a')
                     assert state(0) == 4, 'monitor consumed GUI input'
                     assert word(RM['keyboard_owner']) == 1

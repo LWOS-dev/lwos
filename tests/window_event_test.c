@@ -9,6 +9,7 @@ PTASK current_task;
 static int wakes;
 static int calls;
 static DWORD keyboard_owner;
+int session_graphical(DWORD id) { (void)id; return 0; }
 int resman_keyboard_set_owner(DWORD id) {
     keyboard_owner=id;
     return RM_OK;

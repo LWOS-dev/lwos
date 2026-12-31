@@ -55,6 +55,7 @@ enum {
 };
 
 void kbd_reset_state();
+void kbd_handoff(void);
 
 int kbd_feed(BYTE sc);
 int kbd_poll();

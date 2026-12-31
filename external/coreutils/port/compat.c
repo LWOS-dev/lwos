@@ -1,3 +1,4 @@
+#include "default_volume.h"
 #include "console.h"
 #include "compat.h"
 
@@ -102,7 +103,7 @@ int port_readline(void *unused,const char *prompt_text,char *out,int capacity) {
 }
 static int prepare(PORT_FILE *f,const char *name,const char *mode) {
     char path[256];int rc=lw_path_resolve(lw_env_cwd(lw_env),name,path,sizeof(path));
-    if (!rc && !mounted) {rc=fs_mount(&volume,lw_blk_get(0));if (!rc)mounted=1;}
+    if (!rc && !mounted) {rc=lw_mount_default(&volume);if (!rc)mounted=1;}
     if (rc) {last_error=rc;return -1;}
     int writing=*mode=='w' || *mode=='a';
     if (*mode=='w')rc=fs_replace_begin(&volume,path,&f->update);

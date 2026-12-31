@@ -86,9 +86,17 @@ make release   # 生成正式 TTY0-CCP 磁盘镜像、校验文件和宿主端 l
 make test-release  # QEMU PC/Q35 验证正式镜像启动及网络收发
 make run    # 构建镜像并用 Bochs 启动
 make run-tty   # Bochs 直接启动全屏 TTY0 和 CCP，不加载 GHOST
+make run-connection  # QEMU 回环网络实验，TTY0 + Sessions + NETWORK
+make test-connection # IPv4、UDP/TCP 回显、FTP 和 FAT 回读
+make run-sessions  # P05 实验盘，QEMU 快照模式启动 TTY0，按需启动 GHOST
+make test-sessions # 主机状态测试及 PC、Q35 会话切换与故障回退
 make run-part  # Bochs 分区实验，首次创建 256 MiB 工作盘，后续保留更改
 make run-layout  # Bochs 三区模拟盘，系统卷、DATA、RECOVERY，另留 48 MiB
 ```
+
+[Connection 实验镜像](spec3/02-connection/02-ipv4.md) 通过 QEMU 将来宾被动 FTP 转发到本机。在 CCP 用 `service list` 确认 NETWORK READY 后，宿主执行 `curl --user anonymous:lwos ftp://127.0.0.1:2121/`。匿名明文服务仅用于隔离实验。该配置独占网卡，正式版继续使用 NETRECV。
+
+[P05 实验镜像](spec3/P05-Sessions/01-implementation.md) 单独构建到 `build/sessions/system.img`。从 CCP 执行 `ghost --session 1`，用 `sessions` 查看状态。READY 后 Alt+2 进入 GHOST，Alt+1 返回 TTY0。也可在没有桌面运行时执行 `ghost --session 0` 覆盖当前 TTY，点击桌面空白处再按 Esc 退出并恢复 TTY。QEMU 快照模式退出后丢弃盘上修改。
 
 正式镜像为 `build/release/lwcnc-tty.img`，采用 MBR 和单个 FAT32 系统卷。写入整盘设备的起点，覆盖前 131040 个扇区，包括原分区表和系统卷。写入前备份原盘并在 `build/release` 中执行 `sha256sum -c SHA256SUMS`。镜像开机进入 TTY0-CCP，未打包 GHOST 和 FLASH，BOOT.INI 不执行刷写。退出 CCP 后返回 MONITOR。
 

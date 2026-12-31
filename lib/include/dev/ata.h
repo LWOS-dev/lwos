@@ -3,6 +3,8 @@
 
 #include "io.h"
 
+extern volatile DWORD ata_pio_active;
+
 #define ATA_PRIMARY_BASE      0x1F0
 #define ATA_SECONDARY_BASE    0x170
 #define ATA_PRIMARY_CTRL      0x3F6

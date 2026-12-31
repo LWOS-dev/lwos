@@ -1,3 +1,4 @@
+#include "default_volume.h"
 #include "stdio.h"
 #include "abi.h"
 #include "crt.h"
@@ -105,7 +106,7 @@ static int receive_file(PCSTR path) {
             /* The sender's filename is metadata only; only the local argument
              * chooses the destination. No network-supplied path is executed.
              */
-            rc=fs_mount(&volume,lw_blk_get(0));
+            rc=lw_mount_default(&volume);
             if (!rc)rc=fs_replace_begin_parents(&volume,path,&update);
             if (rc) {reply(&t,OP_NAK,h.seq,rc);break;}
             t.started=1;t.total=h.arg;t.next_seq=1;

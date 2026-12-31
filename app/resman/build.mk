@@ -6,6 +6,8 @@ RM_OBJS := $(BUILD_DIR)/$(RM_DIR)/head.o \
            $(BUILD_DIR)/$(RM_DIR)/tty.o \
            $(BUILD_DIR)/$(RM_DIR)/device.o \
            $(BUILD_DIR)/$(RM_DIR)/resman.o \
+           $(BUILD_DIR)/$(RM_DIR)/session.o \
+           $(BUILD_DIR)/$(RM_DIR)/service.o \
            $(BUILD_DIR)/$(RM_DIR)/autoload.o \
            $(BUILD_DIR)/$(RM_DIR)/task.o \
            $(BUILD_DIR)/$(RM_DIR)/alloc.o \
@@ -127,3 +129,40 @@ $(BUILD_DIR)/tty/bochsrc: bochsrc $(RM_DIR)/build.mk
 tty-image: $(BUILD_DIR)/tty/tty.img $(BUILD_DIR)/tty/bochsrc
 run-tty: tty-image
 	bochs -q -f $(BUILD_DIR)/tty/bochsrc
+
+# Service probes run only on a disposable copy with a separate RESMAN.
+SERVICE_TEST_OBJS := $(subst /service.o,/service-test.o,$(RM_OBJS))
+$(BUILD_DIR)/$(RM_DIR)/service-test.o: $(RM_DIR)/src/service.c tests/service_plan.inc
+	@mkdir -p $(@D)
+	$(TOOL_C) $(CFLAGS_KERN) $(LIB_INC) -I$(RM_DIR)/include -DRM_SERVICE_TEST -c $< -o $@
+
+$(BIN_DIR)/resman-service.elf: $(SERVICE_TEST_OBJS) $(RM_LIB_OBJS) $(RM_DIR)/resman.ld
+	$(TOOL_LD) $(LDFLAGS) -T $(RM_DIR)/resman.ld -o $@ $(SERVICE_TEST_OBJS) $(RM_LIB_OBJS)
+
+.PHONY: test-session-model
+test-session-model: $(BUILD_DIR)/tests/session_model_test
+	$<
+$(BUILD_DIR)/tests/session_model_test: tests/session_model_test.c app/resman/include/session_model.h
+	@mkdir -p $(@D)
+	$(TOOL_C) -std=gnu11 -Wall -Wextra -Werror $(LIB_INC) $< -o $@
+
+# P05 uses an isolated image, with both display hosts installed.
+SESSION_OBJS := $(subst /autoload.o,/autoload-session.o,$(RM_OBJS))
+$(BUILD_DIR)/$(RM_DIR)/autoload-session.o: $(RM_DIR)/src/autoload.c $(RM_DIR)/build.mk
+	@mkdir -p $(@D)
+	$(TOOL_C) $(CFLAGS_KERN) $(LIB_INC) -I$(RM_DIR)/include -DRM_SESSIONS -DRM_BOOT_HOST='"TTY.EXE"' -c $< -o $@
+$(BIN_DIR)/resman-session.elf: $(SESSION_OBJS) $(RM_LIB_OBJS) $(RM_DIR)/resman.ld
+	$(TOOL_LD) $(LDFLAGS) -T $(RM_DIR)/resman.ld -o $@ $(SESSION_OBJS) $(RM_LIB_OBJS)
+$(BUILD_DIR)/sessions/system.img: $(IMG) $(BIN_DIR)/resman-session.bin $(RM_DIR)/build.mk
+	@mkdir -p $(@D)
+	cp $(IMG) $@.tmp
+	$(MCOPY) -o -i $@.tmp@@$$(( $(PART_LBA) * 512 )) $(BIN_DIR)/resman-session.bin ::/RESMAN.BIN
+	mv $@.tmp $@
+.PHONY: sessions-image run-sessions
+sessions-image: $(BUILD_DIR)/sessions/system.img
+run-sessions: sessions-image
+	qemu-system-i386 -m 32 -drive file=$(BUILD_DIR)/sessions/system.img,format=raw,if=ide -snapshot
+
+.PHONY: test-sessions
+test-sessions: sessions-image test-session-model
+	PYTHONPATH=tests python3 -B -c 'from tty_screen_test import check; [check(m,sessions=True,missing=f) for m in ("pc","q35") for f in (False,True,"stall")]'

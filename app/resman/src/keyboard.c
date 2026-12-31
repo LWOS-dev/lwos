@@ -2,6 +2,7 @@
 #include "../include/task.h"
 #include "abi.h"
 #include "mouse.h"
+#include "../include/session.h"
 
 #define QUEUE_SIZE 128u
 #define WAIT_LIMIT 100000u
@@ -19,7 +20,9 @@ DWORD keyboard_owner=0;
 static int input_enabled, moved;
 static RM_MOUSE_POS position;
 static int max_x, max_y;
-static BYTE buttons;
+static BYTE buttons, ignored_buttons;
+static BYTE down[256], suppressed[256], extended;
+static BYTE alt;
 static int mouse_keys[QUEUE_SIZE];
 static DWORD mouse_head, mouse_tail;
 
@@ -43,7 +46,8 @@ static void mouse_receive(void)
             moved=0;
             continue;
         }
-        BYTE changed = buttons ^ event.buttons;
+        BYTE changed = (buttons ^ event.buttons) & ~ignored_buttons;
+        ignored_buttons &= event.buttons;
         for (unsigned i=0; i<3; i++) {
             if (!(changed & (1u<<i))) continue;
             DWORD next=(mouse_head+1)&(QUEUE_SIZE-1);
@@ -79,7 +83,7 @@ static void unlock(DWORD flags)
 }
 
 /* IRQ 和前台命令事务都在 IF=0 时入队。满时丢弃新字节并计数。 */
-static void enqueue(BYTE scan)
+static void queue_byte(BYTE scan)
 {
     DWORD next=(head+1)&(QUEUE_SIZE-1);
     if (next==tail) {
@@ -89,6 +93,46 @@ static void enqueue(BYTE scan)
     scans[head]=scan;
     head=next;
     task_wake_locked(keyboard_owner,TASK_WAIT_KEYBOARD);
+}
+
+/* Decode the shortcut before the application consumes any scan bytes. */
+static void enqueue(BYTE scan) {
+    if (!session_enabled()) { queue_byte(scan); return; }
+    if (scan==0xe0) { extended=1; return; }
+    BYTE ext=extended, code=scan&127, up=scan&128;
+    extended=0;
+    unsigned index=code+128u*ext;
+    BYTE repeat=down[index];
+    down[index]=!up;
+    if (code==0x38) {
+        if (up) alt &= ~(1u<<ext);
+        else alt |= 1u<<ext;
+    }
+    if (suppressed[index]) {
+        if (up) suppressed[index]=0;
+        return;
+    }
+    if (!ext && !up && alt && code>=2 && code<=9) {
+        suppressed[index]=1;
+        if (!repeat) session_hotkey(code-2);
+        return;
+    }
+    if (ext) queue_byte(0xe0);
+    queue_byte(scan);
+}
+
+/* IRQs masked. Invalidate queued events and held input before first paint. */
+void resman_route_input(DWORD id) {
+    tail=head;
+    mouse_tail=mouse_head;
+    ignored_buttons=buttons;
+    for (unsigned i=0;i<256;i++) suppressed[i]=down[i];
+    if (lw_abi_base[LW_SLOT_KBD_HANDOFF])
+        LW_CALL(LW_SLOT_KBD_HANDOFF,void (*)(void))();
+    resman_tty_discard();
+    keyboard_owner=id;
+    moved=!!id;
+    task_wake_locked(id,TASK_WAIT_KEYBOARD);
 }
 
 /* Both devices share port 0x60. Drain by the status source bit, rather
@@ -132,7 +176,7 @@ void kb_irq(PISR_FRAME frame)
 static int read_scan(PBYTE scan)
 {
     DWORD flags=lock();
-    if (!current_task || current_task->id!=keyboard_owner) {
+    if (!current_task || current_task->id!=keyboard_owner || !session_input(current_task->id)) {
         unlock(flags);
         return 0;
     }
@@ -153,7 +197,7 @@ static void wait_scan(void)
         return;
     }
     while (1) {
-        int mine=current_task&&current_task->id==keyboard_owner;
+        int mine=current_task&&current_task->id==keyboard_owner && session_input(current_task->id);
         if (mine&&head!=tail)break;
         task_block_locked(TASK_WAIT_KEYBOARD);
     }
@@ -304,7 +348,7 @@ int resman_getmpoll(void)
 {
     DWORD flags=lock();
     int key=VK_NONE;
-    if (current_task && current_task->id==keyboard_owner) {
+    if (current_task && current_task->id==keyboard_owner && session_input(current_task->id)) {
         if (mouse_head!=mouse_tail) {
             key=mouse_keys[mouse_tail];
             mouse_tail=(mouse_tail+1)&(QUEUE_SIZE-1);
@@ -319,7 +363,7 @@ int resman_getmpos(RM_MOUSE_POS *pos)
     DWORD flags=lock();
     int rc=RM_ERR_NOT_READY;
     if (!pos) rc=RM_ERR_ARGUMENT;
-    else if (input_enabled && current_task && current_task->id==keyboard_owner) {
+    else if (input_enabled && current_task && current_task->id==keyboard_owner && session_input(current_task->id)) {
         *pos=position;
         moved=0;
         rc=RM_OK;

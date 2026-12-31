@@ -1,3 +1,4 @@
+#include "default_volume.h"
 #include "stdio.h"
 #include "abi.h"
 #include "resman.h"
@@ -10,7 +11,7 @@ static int cat_file(PCSTR path) {
     FS_VOLUME volume={0};
     FS_FILE file={0};
     BYTE buffer[512];
-    int rc=fs_mount(&volume,lw_blk_get(0));
+    int rc=lw_mount_default(&volume);
     if (rc)return rc;
     rc=fs_file_open(&volume,path,&file);
     if (rc)return rc;

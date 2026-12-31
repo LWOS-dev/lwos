@@ -17,7 +17,8 @@ static int equal(const char *a,const char *b) {
 }
 int touch_printf(const char *fmt,...) {(void)fmt;diagnostics++;return 0;}
 static PBLKDEV get_device(DWORD index) {assert(!index);return &device;}
-int fs_mount(PFS_VOLUME fs,PBLKDEV dev) {
+int fs_mount_partition(PFS_VOLUME fs,PBLKDEV dev, DWORD slot) {
+    assert(slot==0);
     assert(dev==&device);mounts++;fs->mounted=1;
     return mode==1 ? FS_ERR_IO : 0;
 }

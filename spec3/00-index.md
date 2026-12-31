@@ -9,7 +9,7 @@
 | 编号 | 专题 | 目标 |
 |---|---|---|
 | 01 | [GHOST 多窗口](01-multiwindow/00-index.md) | 在同一桌面操作两个独立的 CCP 文本窗口。已验收。 |
-| 02 | [Connection](02-connection/00-index.md) | A 基线已通过，B1 前暂停。待 P01 验证后台服务启动后恢复。 |
+| 02 | [Connection](02-connection/00-index.md) | [B1–C2](02-connection/02-ipv4.md) 已通过 PC、Q35 模拟验证，支持 IPv4、TCP 和 FTP 双向传输。 |
 | 03 | [Structure · 资源命名空间与 VFS](03-structure/00-index.md) | 设计阶段。定义默认根、实体与逻辑资源、绑定、目录挂载及 POSIX 兼容边界。 |
 
 ## Patch 记录
@@ -18,17 +18,26 @@ P 表示 Patch，独立编号。遇到影响多个专题的共同问题时，记
 
 | 编号 | 触发专题 | 目标与状态 |
 |---|---|---|
-| [P01 · ServiceFramework](P01-ServiceFramework/00-index.md) | 02 · Connection | 验证后台服务按依赖启动、就绪与失败隔离。PCI 登记已验证，默认卷与设备身份仍需分开处理。 |
+| [P01 · ServiceFramework](P01-ServiceFramework/00-index.md) | 02 · Connection | [服务就绪与失败隔离](P01-ServiceFramework/10-services.md) 已通过 PC、Q35 测试。PCI 登记已验证，[显式默认卷与分区选择](P01-ServiceFramework/09-default-volume.md) 已验证，固件启动盘自动匹配待解决。 |
 | [P02 · Flasher](P02-Flasher/00-index.md) | P01 · A3.1 | 旧布局离线刷写已通过临时盘实验，分区与恢复区待验证。 |
 | [P03 · MKFAT](P03-MKFAT/00-index.md) | P02 · Flasher | 把 FAT32 文件移动到卷末尾的连续簇，原型已验证。 |
 | [P04 · PartitionManager](P04-PartitionManager/00-index.md) | P02 · Flasher | 仅在模拟盘预留空间测试分区操作。 |
-| [P05 · Sessions](P05-Sessions/00-index.md) | P01 · TTY0 | 规划 8 个会话槽，TTY0 与 GHOST 共享键鼠和显示，Alt+1 至 Alt+8 切换。 |
+| [P05 · Sessions](P05-Sessions/00-index.md) | P01 · TTY0 | [8 槽实验](P05-Sessions/01-implementation.md) 已通过用户实机验收，GHOST 异步进入指定槽，同槽覆盖时屏蔽原 TTY 输入，Alt+1 至 Alt+8 切换。 |
 
 ## 公共问题集
+
+### 后台服务与本地文件并发访问
+
+[Connection](02-connection/02-ipv4.md) 首次引入常驻网络任务读写磁盘。已保护单次 ATA PIO 命令，尚需协调同卷 FAT 分配、目录项修改、临时文件提交和任务退出清理。恢复时验证 FTP 与本地命令同时创建、删除和写入文件，并在中断后检查 FAT 镜像、簇链与文件内容。当前避免多任务同时修改同一卷。
 
 ### 服务启停与自动化（暂缓）
 
 由未来的自动化机制决定何时启动、停止或重启服务，并处理依赖顺序、重复请求、失败重试和停止后的资源回收。P01 保留启动就绪与失败诊断，P05 负责指定会话内的异步启动和前台交接。切换会话或覆盖 TTY 不触发服务启停。恢复时验证重复启动不产生多实例、停止后关联资源释放、失败不影响无关服务和交互会话。
+
+### 在线修改分区信息（暂缓）
+
+[默认卷选择](P01-ServiceFramework/09-default-volume.md) 已集中，已打开的卷仍持有旧分区范围。正式盘保留只读盘点，[P04](P04-PartitionManager/00-index.md) 写入仅限标记实验盘。恢复时先登记使用中的磁盘区间，保护引导卷和活动引用，再验证排他更新、写前复核、回读、重新扫描和旧引用失效。用临时盘验证空闲空间建卷后无需重启即可访问，拒绝重叠和在用卷修改，写入失败时禁止继续按过期范围访问。
+
 
 ### 硬属性和软属性
 

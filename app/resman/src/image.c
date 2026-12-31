@@ -34,10 +34,10 @@ int resman_text_host(int enable) {
         if (enable && (!resman_text_available() || text_host_id==current_task->id)) {
             /* F7 hosts must acquire input just like the boot autoload host.
              * Keep host publication and ownership in one IRQ-masked section. */
-            rc=resman_keyboard_set_owner(current_task->id);
+            rc=session_graphical(current_task->id) ? RM_OK : resman_keyboard_set_owner(current_task->id);
             if (rc==RM_OK)text_host_id=current_task->id;
         } else if (!enable && text_host_id==current_task->id) {
-            resman_input_release(current_task->id);
+            if (!session_graphical(current_task->id)) resman_input_release(current_task->id);
             text_host_id=0;
             rc=RM_OK;
         }

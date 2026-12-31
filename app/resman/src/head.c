@@ -11,6 +11,9 @@ extern char __bss_start[], __bss_end[];
  */
 const PVOID lw_rm[LW_RM_SLOT_COUNT]
     __attribute__((section(".rmtab"), used, aligned(16))) = {
+    [LW_RM_SLOT_SERVICE_GET] = (PVOID)resman_service_get,
+    [LW_RM_SLOT_SERVICE_READY] = (PVOID)resman_service_ready,
+    [LW_RM_SLOT_SESSION] = (PVOID)&session_ops,
     [LW_RM_SLOT_TTY] = (PVOID)&resman_tty,
     [LW_RM_SLOT_DEVICE] = (PVOID)resman_device,
     [LW_RM_SLOT_IPC_ENDPOINT] = (PVOID)resman_ipc_endpoint,

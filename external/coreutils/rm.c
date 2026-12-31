@@ -1,3 +1,4 @@
+#include "default_volume.h"
 #include "stdio.h"
 #include "abi.h"
 #include "crt.h"
@@ -39,7 +40,7 @@ int main(int argc,char **argv) {
         }
     }
     FS_VOLUME volume={0};
-    int rc=fs_mount(&volume,lw_blk_get(0));
+    int rc=lw_mount_default(&volume);
     if (rc) {printf("rm: error %d\n",rc);return rc;}
     int result=0;
     for (int i=first;i<argc;i++) {

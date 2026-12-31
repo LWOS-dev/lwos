@@ -1,3 +1,4 @@
+#include "default_volume.h"
 #include "stdio.h"
 #include "string.h"
 #include "abi.h"
@@ -11,7 +12,7 @@
 static int dir_list(int long_format) {
     FS_VOLUME volume={0};
     SFT_T directory;
-    int rc=fs_mount(&volume,lw_blk_get(0));
+    int rc=lw_mount_default(&volume);
     if (rc)return rc;
     char path[256];
     rc=lw_path_resolve("/",lw_env_cwd(lw_env),path,sizeof(path));

@@ -2,6 +2,10 @@
 #include "fs.h"
 
 int lw_app_load(PBLKDEV device, PCSTR path, PRM_IMAGE *out) {
+    return lw_app_load_partition(device, 0, path, out);
+}
+
+int lw_app_load_partition(PBLKDEV device, DWORD slot, PCSTR path, PRM_IMAGE *out) {
     FS_VOLUME volume={0};
     FS_FILE file={0};
     PRM_IMAGE image=0;
@@ -11,7 +15,7 @@ int lw_app_load(PBLKDEV device, PCSTR path, PRM_IMAGE *out) {
     if (!out)return RM_ERR_ARGUMENT;
     *out=0;
     if (!device || !path || !*path)return RM_ERR_ARGUMENT;
-    rc=fs_mount(&volume,device);
+    rc=fs_mount_partition(&volume,device,slot);
     if (rc)goto done;
     rc=fs_file_open(&volume,path,&file);
     if (rc)goto done;
@@ -37,10 +41,14 @@ done:
 }
 
 int lw_app_launch(PBLKDEV device, PCSTR path, PCLW_ENV env, PDWORD task_id) {
+    return lw_app_launch_partition(device, 0, path, env, task_id);
+}
+
+int lw_app_launch_partition(PBLKDEV device, DWORD slot, PCSTR path, PCLW_ENV env, PDWORD task_id) {
     PRM_IMAGE image;
     if (!task_id)return RM_ERR_ARGUMENT;
     *task_id=0;
-    int rc=lw_app_load(device,path,&image);
+    int rc=lw_app_load_partition(device,slot,path,&image);
     if (rc)return rc;
     DWORD id=0;
     rc=rm_task_create(image,env,&id);

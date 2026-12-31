@@ -45,6 +45,7 @@ int resman_main(PVOID *abi)
         initialized = 1;
         /* Autoload failure leaves the input service running for monitor. */
         resman_autoload_host();
+        if (service_boot()) lw_puts("SERVICE TABLE START FAILED\n\r");
     }
 
     lw_setcur(0);
@@ -59,5 +60,5 @@ int resman_main(PVOID *abi)
 
 DWORD resman_version(void)
 {
-    return 4;
+    return 6;
 }

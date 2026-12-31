@@ -86,6 +86,7 @@ enum {
 int fs_mount(PFS_VOLUME fs, PBLKDEV device);
 /* 1..4 selects one primary MBR slot without fallback. 0 keeps fs_mount semantics. */
 int fs_mount_partition(PFS_VOLUME fs, PBLKDEV device, DWORD slot);
+int fs_mount_range(PFS_VOLUME fs, PBLKDEV device, DWORD part_lba, DWORD part_sectors);
 /* 完整目录项包含起始簇、长度和属性。 */
 int fs_lookup(PFS_VOLUME fs, PCSTR path, PSFT_T out);
 int resolve_path(PFS_VOLUME fs, PCSTR path, PDWORD cluster);

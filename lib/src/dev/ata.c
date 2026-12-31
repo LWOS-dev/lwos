@@ -256,7 +256,7 @@ static int setup_lba48(PCATA_DEV d, QWORD lba, WORD sectors) {
     return ata_wait(d->channel, 0);
 }
 
-static int xfer(BYTE index, 
+static int transfer_command(BYTE index,
                 QWORD lba, 
                 DWORD sectors, 
                 PVOID buf,
@@ -331,6 +331,16 @@ static int xfer(BYTE index,
     }
     return 0;
 }
+/* Single CPU, polled PIO. A second task must not reprogram the controller
+ * while data or completion for this command is outstanding. IRQs stay live. */
+volatile DWORD ata_pio_active;
+static int xfer(BYTE index,QWORD lba,DWORD sectors,PVOID buf,int write) {
+    ata_pio_active=1;
+    int rc=transfer_command(index,lba,sectors,buf,write);
+    ata_pio_active=0;
+    return rc;
+}
+
 int ata_read(
     BYTE index,
     QWORD lba,
@@ -388,7 +398,7 @@ static int pio_blk_write(PBLKDEV d, QWORD lba, DWORD count, PCVOID buf) {
     return pio_blk_xfer(d, lba, count, (PVOID)buf, 1);
 }
 
-static int pio_blk_flush(PBLKDEV d) {
+static int flush_command(PBLKDEV d) {
     if (!d || !d->priv)
         return E_ARG;
     PIO_BLK_CTX *ctx = d->priv;
@@ -407,6 +417,13 @@ static int pio_blk_flush(PBLKDEV d) {
         return r;
     BYTE st = inb(base_of(a->channel) + ATA_REG_STATUS);
     return st & (ATA_SR_ERR | ATA_SR_DF) ? E_FLUSH : 0;
+}
+
+static int pio_blk_flush(PBLKDEV d) {
+    ata_pio_active=1;
+    int rc=flush_command(d);
+    ata_pio_active=0;
+    return rc;
 }
 
 int ata_register_blockdevs(void) {

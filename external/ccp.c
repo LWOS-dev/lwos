@@ -1,3 +1,4 @@
+#include "default_volume.h"
 #include "stdio.h"
 #include "console.h"
 #include "crt.h"
@@ -124,7 +125,7 @@ static int change_directory(void) {
     if (rc)return rc;
     rc=program_path(*arg ? arg : "/BIN",resolved);
     if (rc)return rc;
-    rc=fs_mount(&volume,lw_blk_get(0));
+    rc=lw_mount_default(&volume);
     if (rc)return rc;
     rc=fs_lookup(&volume,resolved,&entry);
     if (rc)return rc;
@@ -190,7 +191,20 @@ static int run_program(PSTR command) {
         *out=0;
     }
     argv[argc]=0;
-    rc=fs_mount(&volume,lw_blk_get(0));
+    if ((!strcmp(command,"ghost") || !strcmp(command,"GHOST")) && argc>1) {
+        if (argc!=3 || strcmp(argv[1],"--session") ||
+            argv[2][0]<'0' || argv[2][0]>'7' || argv[2][1]) {
+            printf("Usage: ghost --session 0..7\n");
+            return RM_ERR_ARGUMENT;
+        }
+        if (!rm_version || rm_version()<6 || !rm_session) return RM_ERR_ABI;
+        DWORD request=0;
+        rc=rm_session->launch(argv[2][0]-'0',&request);
+        if (rc) printf("GHOST unavailable (%d)\n",rc);
+        else printf("GHOST request %u\n",request);
+        return rc;
+    }
+    rc=lw_mount_default(&volume);
     if (rc)goto done;
     rc=open_program(&volume,command,path,&file);
     if (rc)goto done;
@@ -225,6 +239,18 @@ DWORD errno=0;
 
 static DWORD execute_command(PSTR p) {
     if (!p)return -1;
+    if (!strcmp(p,"sessions")) {
+        SESSION_INFO info;
+        static PCSTR states[]={"IDLE","QUEUED","LOADING","STARTING","READY","FAILED","EXITED"};
+        if (!rm_version || rm_version()<6 || !rm_session ||
+            rm_session->query(0,&info)) {
+            printf("Sessions disabled\n");
+            return RM_ERR_NOT_READY;
+        }
+        printf("FG %d OWNER %u GHOST %s SLOT %u REQUEST %u CODE %d\n",
+            info.foreground,info.owner,states[info.state],info.slot,info.request,info.code);
+        return 0;
+    }
     if (!strcmp(p,"pwd")) { printf("%s\n",cwd); return 0; }
     if (!strcmp(p,"echo")) { printf("%s\n",pmt_p); return 0; }
     if (!strcmp(p,"cd"))return change_directory();

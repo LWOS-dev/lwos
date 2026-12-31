@@ -2,7 +2,7 @@
 
 [PCI 登记与开关实测](05-pci.md) · [TTY 虚拟设备评估](06-tty.md) · [GHOST 与 HID 解耦](07-hid.md) · [TTY0 核心与全屏应用](08-tty0.md)
 
-作者提出用 Patch 插入公共基础工作，探索开发过程中何时值得暂停当前专题。首例来自 [Connection](../02-connection/00-index.md)。02-A 的无特权测试已通过，暂停点在 B1 接入网络栈之前。当前推进 [A · 启动资源、IPC 与文件系统管理](01-a-ipc.md)。基础 IPC 已实现。当前规划 [A3 · 从磁盘 0 到 VFS](02-a3-vfs.md)，建议先做到 A3.4，再推进 B。
+作者提出用 Patch 插入公共基础工作，探索开发过程中何时值得暂停当前专题。首例来自 [Connection](../02-connection/00-index.md)。02-A 的无特权测试通过后，曾在 B1 接入网络栈前暂停。[A3.1 / A3.2 显式默认卷与分区范围](09-default-volume.md) 已完成。[B/C 服务就绪顺序与失败隔离](10-services.md) 已通过 PC、Q35 测试，[D 已交还 Connection](../02-connection/02-ipv4.md)，NETWORK 成为第一个实际后台服务。后续 VFS 工作转入 [S3-03](../03-structure/00-index.md)。
 
 ## 要验证的问题
 

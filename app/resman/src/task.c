@@ -188,7 +188,8 @@ static void task_fpu_switch(DWORD old_id, DWORD new_id) {
     }
 }
 
-int resman_task_create(PRM_IMAGE image, PCLW_ENV env, PDWORD out_id) {
+static RM_IMAGE worker, session_worker;
+static int create_task(PRM_IMAGE image, PCLW_ENV env, PDWORD out_id, int internal) {
     if (!out_id)return RM_ERR_ARGUMENT;
 
     *out_id=0;
@@ -202,7 +203,7 @@ int resman_task_create(PRM_IMAGE image, PCLW_ENV env, PDWORD out_id) {
         rc=RM_ERR_NOT_READY;
         goto done;
     }
-    if (!resman_image_valid(image))goto done;
+    if (!internal && !resman_image_valid(image))goto done;
     if (image->state!=RM_IMAGE_LOADED)goto done;
     if (!image->base || !image->stack || !image->entry)goto done;
     if (env) {
@@ -280,6 +281,7 @@ int resman_task_create(PRM_IMAGE image, PCLW_ENV env, PDWORD out_id) {
     };
     seg_xlat_in(&desc, sys_gdt + index);
     image->state=RM_IMAGE_BOUND;
+    session_inherit(current_task->id,id);
     *out_id=id;
     asm volatile("":::"memory");
     tk->state = TASK_READY;
@@ -290,6 +292,31 @@ rollback:
     memzero(tk, sizeof(*tk));
 done:
     asm volatile("pushl %0; popfl"::"r"(ef):"memory","cc");
+    return rc;
+}
+
+int resman_task_create(PRM_IMAGE image, PCLW_ENV env, PDWORD out_id) {
+    return create_task(image,env,out_id,0);
+}
+
+/* Resident boot worker. Its stack and entry are never owned by the LWP allocator. */
+int service_worker_start(LWP_ENTRY entry, PDWORD id) {
+    static BYTE stack[32768] __attribute__((aligned(16)));
+    if (worker.state) return RM_ERR_NOT_READY;
+    worker=(RM_IMAGE){.state=RM_IMAGE_LOADED,.base=(PVOID)entry,.entry=(DWORD)entry,
+        .stack=stack,.stack_size=sizeof(stack),.flags=LWP_FLAG_NWIN};
+    int rc=create_task(&worker,0,id,1);
+    if (!rc) memcpy(task[*id].name,"SVCMGR",7);
+    return rc;
+}
+
+int session_worker_start(LWP_ENTRY entry, PDWORD id) {
+    static BYTE stack[24576] __attribute__((aligned(16)));
+    if (session_worker.state) return RM_ERR_NOT_READY;
+    session_worker=(RM_IMAGE){.state=RM_IMAGE_LOADED,.base=(PVOID)entry,.entry=(DWORD)entry,
+        .stack=stack,.stack_size=sizeof(stack),.flags=LWP_FLAG_NWIN};
+    int rc=create_task(&session_worker,0,id,1);
+    if (!rc) memcpy(task[*id].name,"SESSIONS",9);
     return rc;
 }
 
@@ -426,7 +453,8 @@ int task_timer_tick(DWORD now) {
     int woke=resman_net_timer_tick(now);
     for (DWORD id=0;id<TASK_MAX;id++) {
         DWORD reason = runtime[id].wait_reason;
-        if (task[id].state==TASK_WAITING && (reason==TASK_WAIT_TIMER || reason==TASK_WAIT_IPC) &&
+        if (task[id].state==TASK_WAITING && (reason==TASK_WAIT_TIMER || reason==TASK_WAIT_IPC ||
+             reason==TASK_WAIT_SERVICE || reason==TASK_WAIT_SESSION) &&
             (int)(now-task[id].wake_tick)>=0) {
             task_wake_locked(id,reason);
             woke=1;
@@ -467,8 +495,9 @@ int resman_task_exit(int exit_code) {
     resman_text_host(0);
     current_task->exit_code=exit_code;
     current_task->state=TASK_DEAD;
+    service_gone(current_task->id,exit_code);
     resman_tty_task_gone(current_task->id);
-    resman_input_release(current_task->id);
+    if (!session_gone(current_task->id,exit_code)) resman_input_release(current_task->id);
     resman_net_task_gone(current_task->id);
     task_schedule();
     /* A DEAD task is never selected again; idle remains available. */
@@ -478,7 +507,7 @@ int resman_task_exit(int exit_code) {
 int resman_task_kill(DWORD id) {
     DWORD flags=task_lock();
     int rc=RM_ERR_ARGUMENT;
-    if (id==IDLE_TASK_ID)goto done;
+    if (id==IDLE_TASK_ID || (id<TASK_MAX && (runtime[id].image==&worker || runtime[id].image==&session_worker)))goto done;
     if (!id || id>=TASK_MAX || &task[id]==current_task)goto done;
     PTASK tk=&task[id];
     if (tk->state!=TASK_READY && tk->state!=TASK_WAITING) {
@@ -487,9 +516,10 @@ int resman_task_kill(DWORD id) {
     }
     tk->exit_code=RM_TASK_EXIT_KILLED;
     tk->state=TASK_DEAD;
+    service_gone(id,tk->exit_code);
     resman_text_task_gone(id);
     resman_tty_task_gone(id);
-    resman_input_release(id);
+    if (!session_gone(id,tk->exit_code)) resman_input_release(id);
     resman_net_task_gone(id);
     rc=RM_OK;
 done:
@@ -522,6 +552,7 @@ int resman_task_reap(DWORD id, int *exit_code) {
         image->state=RM_IMAGE_BOUND;
         goto done;
     }
+    session_reaped(id);
     resman_alloc_reap(id);
     *exit_code=tk->exit_code;
     memzero(sys_gdt+index,sizeof(SEG_DESC));

@@ -211,3 +211,28 @@ $(BUILD_DIR)/external/tty.o: resource/vgafont.h
 $(BIN_DIR)/external/tty.elf: $(BUILD_DIR)/external/tty.o $(addprefix $(BUILD_DIR)/lib/app/,app.o string.o fs.o mem.o bitmap.o convert.o) tools/mkexe/lwp.ld external/build.mk
 	@mkdir -p $(@D)
 	$(TOOL_LD) $(LDFLAGS) --emit-relocs -T tools/mkexe/lwp.ld $(filter %.o,$^) $(LIBGCC) -o $@
+
+$(BUILD_DIR)/tests/service_probe.o: tests/service_probe.c $(wildcard lib/include/*.h)
+	@mkdir -p $(@D)
+	$(TOOL_C) $(EXTERNAL_CFLAGS) $(LIB_INC) -c $< -o $@
+
+$(BUILD_DIR)/tests/service_probe.elf: $(BUILD_DIR)/tests/service_probe.o tools/mkexe/lwp.ld
+	$(TOOL_LD) $(LDFLAGS) --emit-relocs -T tools/mkexe/lwp.ld $< -o $@
+
+$(BUILD_DIR)/tests/service_probe.exe: $(BUILD_DIR)/tests/service_probe.elf $(EXTERNAL_MKEXE)
+	$(EXTERNAL_MKEXE) $< $@
+
+.PHONY: test-service
+test-service: $(IMG) $(BIN_DIR)/resman-service.bin $(BUILD_DIR)/tests/service_probe.exe
+	PYTHONPATH=tests python3 -B -c 'from ghost_autoload_test import check; check("pc","service"); check("q35","service")'
+
+$(BUILD_DIR)/tests/session_probe.o: tests/session_probe.c $(wildcard lib/include/*.h)
+	@mkdir -p $(@D)
+	$(TOOL_C) $(EXTERNAL_CFLAGS) $(LIB_INC) -c $< -o $@
+$(BUILD_DIR)/tests/session_probe.elf: $(BUILD_DIR)/tests/session_probe.o \
+    $(addprefix $(BUILD_DIR)/lib/app/,app.o fs.o mem.o string.o bitmap.o convert.o) tools/mkexe/lwp.ld
+	$(TOOL_LD) $(LDFLAGS) --emit-relocs -T tools/mkexe/lwp.ld $(filter %.o,$^) $(LIBGCC) -o $@
+$(BUILD_DIR)/tests/session_probe.exe: $(BUILD_DIR)/tests/session_probe.elf $(EXTERNAL_MKEXE)
+	$(EXTERNAL_MKEXE) $< $@
+test-sessions: $(BUILD_DIR)/tests/session_probe.exe
+include external/network/build.mk

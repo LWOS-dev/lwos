@@ -3,6 +3,7 @@
 
 #include "../../../lib/include/resman.h"
 #include "lwp.h"
+#include "session.h"
 #include "task.h"
 
 #define RM_MAX_IMAGES 32u
@@ -33,6 +34,12 @@ extern const PVOID lw_rm[LW_RM_SLOT_COUNT];
 
 int resman_main(PVOID *abi);
 int resman_autoload_host(void);
+int resman_load_path(PCSTR path, PRM_IMAGE *out_image, PCSTR *stage);
+int service_boot(void);
+int service_worker_start(LWP_ENTRY entry, PDWORD id);
+void service_gone(DWORD id, int code);
+int resman_service_get(DWORD index, RM_SERVICE *out);
+int resman_service_ready(void);
 
 int resman_init(void);
 DWORD resman_version(void);

@@ -1,3 +1,4 @@
+#include "default_volume.h"
 #ifndef LW_FILE_CMD_H
 #define LW_FILE_CMD_H
 #include "abi.h"
@@ -14,6 +15,6 @@ static inline int file_command(PFS_VOLUME fs, int argc, char **argv, int operand
     }
     int rc=lw_path_resolve(lw_env_cwd(lw_env),argv[1],first,256);
     if (!rc && operands==2)rc=lw_path_resolve(lw_env_cwd(lw_env),argv[2],second,256);
-    return rc ? rc : fs_mount(fs,lw_blk_get(0));
+    return rc ? rc : lw_mount_default(fs);
 }
 #endif

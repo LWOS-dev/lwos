@@ -12,13 +12,19 @@ from pathlib import Path
 from ghost_restart_test import ROOT, symbols
 
 
-def check(machine, release=False):
-    rm, mon = symbols('resman-tty.elf'), symbols('monitor.elf')
+def check(machine, release=False, sessions=False, missing=False):
+    rm, mon = symbols('resman-session.elf' if sessions else 'resman-tty.elf'), symbols('monitor.elf')
     with tempfile.TemporaryDirectory(prefix='lwos-tty-') as tmp:
         work = Path(tmp)
         disk = work/'test.img'
         source = 'build/release/lwcnc-tty.img' if release else 'build/tty/tty.img'
+        if sessions: source='build/sessions/system.img'
         shutil.copyfile(ROOT/source, disk)
+        if sessions:
+            dst='::/GHOST.EXE' if missing=='stall' else '::/BIN/P05.EXE'
+            subprocess.run(['mcopy','-o','-i',f'{disk}@@1048576',str(ROOT/'build/tests/session_probe.exe'),dst],check=True)
+        if missing is True:
+            subprocess.run(['mdel','-i',f'{disk}@@1048576','::/GHOST.EXE'],check=True)
         if release:
             assert disk.stat().st_size == 131040*512
             # Simulate dd onto a larger physical disk without allocating its tail.
@@ -36,7 +42,7 @@ def check(machine, release=False):
                                       capture_output=True).returncode != 0
             boot = subprocess.check_output(['mtype','-i',f'{disk}@@1048576','::/BOOT.INI'])
             assert b'[F]' not in boot
-        for name, present in [('GHOST.EXE',False),('CCP.EXE',True)]:
+        for name, present in [('GHOST.EXE',sessions and missing is not True),('CCP.EXE',True)]:
             result = subprocess.run(['mdir','-i',f'{disk}@@1048576','::/'+name],
                                     capture_output=True)
             assert (result.returncode==0)==present
@@ -125,6 +131,13 @@ def check(machine, release=False):
                                 offset = (start+col)*3
                                 expected[offset:offset+3] = b'\xff'*3
             assert pixels==expected
+            if sessions:
+                from sessions_test import exercise
+                exercise(machine,rm,word,memory,cells,command,key,image,qmp,wait_for,missing)
+                qmp('quit')
+                guest.wait(timeout=3)
+                print('PASS',machine,'Sessions','missing' if missing is True else missing or 'switch/overlay',flush=True)
+                return
             key('x')
             key('backspace')
             command('pwd')
@@ -137,6 +150,8 @@ def check(machine, release=False):
             wait_for(lambda: b'LS.EXE' in cells().upper() and cells().count(prompt)>=2)
             assert image()!=initial
             if release:
+                command('service list')
+                wait_for(lambda: b'No configured services' in cells())
                 command('part list')
                 wait_for(lambda: b'label=LWCNC FAT32' in cells() and b'4 free' in cells())
                 listing = cells()

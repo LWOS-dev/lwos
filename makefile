@@ -150,7 +150,7 @@ webimg: $(DEMO_IMG_GZ)
 # ---------------------------------------------------------------- 文件系统宿主测试
 # 这里使用 Linux libc 做镜像读取, 不使用裸机的 -m32 编译选项。
 FS_TEST = $(BUILD_DIR)/tests/fs_test
-$(FS_TEST): tests/fs_test.c lib/src/fs.c lib/src/mem.c lib/src/string.c \
+$(FS_TEST): tests/fs_test.c lib/include/default_volume.h lib/include/abi.h lib/src/fs.c lib/src/mem.c lib/src/string.c \
     lib/include/fs.h lib/include/mem.h lib/include/string.h \
     lib/include/stdint.h lib/include/dev/blockdev.h
 	@mkdir -p $(@D)
