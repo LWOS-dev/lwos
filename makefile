@@ -68,6 +68,7 @@ include app/test1/build.mk
 # mkexe 测试程序: test.c -> test.elf -> test.exe -> 镜像根目录 /TEST.EXE。
 include tools/mkexe/build.mk
 include external/build.mk
+include external/ssh/build.mk
 FSROOT_FILES += $(FSROOT)/TEST.EXE
 $(FSROOT)/TEST.EXE: $(MKEXE_TEST_EXE)
 

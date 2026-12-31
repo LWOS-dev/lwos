@@ -91,6 +91,12 @@ static int executable_path(PCSTR base,PCSTR command,PSTR path) {
     return 0;
 }
 static int open_program(PFS_VOLUME volume,PCSTR command,PSTR path,PFS_FILE file) {
+#ifdef REMOTE_CCP
+    /* Never search the FTP upload directory for executables. */
+    if (strcmp(command,"ls") && strcmp(command,"df"))return RM_ERR_ARGUMENT;
+    int rc=executable_path("/BIN",command,path);
+    return rc ? rc : fs_file_open(volume,path,file);
+#else
     int rc=executable_path(cwd,command,path);
     if (rc)return rc;
     rc=fs_file_open(volume,path,file);
@@ -107,6 +113,7 @@ static int open_program(PFS_VOLUME volume,PCSTR command,PSTR path,PFS_FILE file)
         if (rc!=FS_ERR_NOT_FOUND)return rc;
     }
     return rc;
+#endif
 }
 /* One whitespace-delimited operand, shared by cd and path. */
 static int operand(PSTR value) {
@@ -191,6 +198,7 @@ static int run_program(PSTR command) {
         *out=0;
     }
     argv[argc]=0;
+#ifndef REMOTE_CCP
     if ((!strcmp(command,"ghost") || !strcmp(command,"GHOST")) && argc>1) {
         if (argc!=3 || strcmp(argv[1],"--session") ||
             argv[2][0]<'0' || argv[2][0]>'7' || argv[2][1]) {
@@ -204,6 +212,7 @@ static int run_program(PSTR command) {
         else printf("GHOST request %u\n",request);
         return rc;
     }
+#endif
     rc=lw_mount_default(&volume);
     if (rc)goto done;
     rc=open_program(&volume,command,path,&file);

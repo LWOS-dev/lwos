@@ -216,7 +216,16 @@ int resman_image_run(PRM_IMAGE image, PCLW_ENV env, int* exit_code) {
          * They have no window or private text buffer. */
         if (!current_task || env->vi.size<sizeof(LW_VI))return RM_ERR_ARGUMENT;
         if (env->vi.mode==LW_VI_TTY) {
-            if (!env->vi.tty || !resman_tty_owns(env->vi.tty_handle))
+            int owned=resman_tty_owns(env->vi.tty_handle);
+#ifdef RM_SSH
+            /* Slot zero in this profile is NETWORK. Handle zero denotes
+             * its synchronous stream, never a capability for TTY0. */
+            RM_SERVICE service;
+            if (!env->vi.tty_handle && !resman_service_get(0,&service) &&
+                service.state==SVC_READY && service.task_id==current_task->id)
+                owned=1;
+#endif
+            if (!env->vi.tty || !owned)
                 return RM_ERR_ARGUMENT;
         } else {
             PRM_IMAGE terminal=window_find(env->vi.window_id);

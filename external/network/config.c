@@ -52,6 +52,12 @@ int read_config(ip4_addr_t *ip, ip4_addr_t *mask, ip4_addr_t *gw, int *ftp) {
         !mask->addr || !ip4_addr_netmask_valid(mask->addr) || !host(ip, mask) ||
         (gw->addr && (!host(gw, mask) || ip4_addr_cmp(ip, gw) || !ip4_addr_netcmp(ip, gw, mask))))
         return FS_ERR_FORMAT;
+#ifdef LW_SSH
+    if (!strcmp(field[3], "SSH") || !strcmp(field[3], "FTP+SSH")) {
+        *ftp = field[3][0] == 'S' ? 2 : 3;
+        return 0;
+    }
+#endif
     *ftp = !strcmp(field[3], "FTP");
     return *ftp || !strcmp(field[3], "ECHO") ? 0 : FS_ERR_FORMAT;
 }

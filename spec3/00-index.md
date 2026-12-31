@@ -9,7 +9,7 @@
 | 编号 | 专题 | 目标 |
 |---|---|---|
 | 01 | [GHOST 多窗口](01-multiwindow/00-index.md) | 在同一桌面操作两个独立的 CCP 文本窗口。已验收。 |
-| 02 | [Connection](02-connection/00-index.md) | [B1–C2](02-connection/02-ipv4.md) 已通过 PC、Q35 模拟验证，支持 IPv4、TCP 和 FTP 双向传输。 |
+| 02 | [Connection](02-connection/00-index.md) | [B1–C2](02-connection/02-ipv4.md) 已通过 PC、Q35 模拟验证，支持 IPv4、TCP 和 FTP 双向传输。[D1–D2](02-connection/03-ssh.md) 已在 PC、Q35 通过 SSH 与独立 CCP 联验。 |
 | 03 | [Structure · 资源命名空间与 VFS](03-structure/00-index.md) | 设计阶段。定义默认根、实体与逻辑资源、绑定、目录挂载及 POSIX 兼容边界。 |
 
 ## Patch 记录

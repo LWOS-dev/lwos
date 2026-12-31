@@ -1,0 +1,8 @@
+#define INT_MAX 2147483647
+#define INT_MIN (-INT_MAX - 1)
+#define UINT_MAX 4294967295U
+#define CHAR_BIT 8
+#define LONG_MAX INT_MAX
+#define ULONG_MAX UINT_MAX
+#define UCHAR_MAX 255
+#define USHRT_MAX 65535

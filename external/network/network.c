@@ -91,6 +91,42 @@ static int listen_echo(void) {
     return RM_OK;
 }
 
+#ifdef LW_SSH
+int ssh_start(void);
+void ssh_step(void);
+#endif
+
+/* The remote console pumps this same loop while waiting for channel I/O. */
+int network_poll(DWORD limit) {
+    sys_check_timeouts();
+    ftp_step();
+    DWORD delay = sys_timeouts_sleeptime();
+    if (!delay)
+        return 0;
+    int n = rm_net_recv(rx, sizeof(rx), delay > limit ? limit : delay);
+    if (n < 0)
+        return n;
+    if (!n) {
+        timer_wakes++;
+        return 0;
+    }
+    received++;
+    if (n < 14 || (memcmp(rx, mac, 6) && memcmp(rx, "\xff\xff\xff\xff\xff\xff", 6))) {
+        dropped++;
+        return 0;
+    }
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, n, PBUF_POOL);
+    if (!p) {
+        dropped++;
+        return 0;
+    }
+    if (pbuf_take(p, rx, n) || nic.input(p, &nic)) {
+        pbuf_free(p);
+        dropped++;
+    }
+    return 0;
+}
+
 int lwp_main(PCLW_ENV env) {
     rm_base = env->rm;
     lw_abi_base = env->abi;
@@ -112,45 +148,29 @@ int lwp_main(PCLW_ENV env) {
     netif_set_default(&nic);
     netif_set_link_up(&nic);
     netif_set_up(&nic);
-    rc = listen_echo();
+    rc = ftp == 2 ? 0 : listen_echo();
     if (rc)
         goto done;
-    if (ftp)
+    if (ftp & 1)
         rc = ftp_start();
     if (rc)
         goto done;
+#ifdef LW_SSH
+    if ((ftp & 2) && ssh_start() && !(ftp & 1)) {
+        rc = RM_ERR_NOT_READY;
+        goto done;
+    }
+#endif
     rc = rm_service_ready();
     if (rc)
         goto done;
     for (;;) {
-        sys_check_timeouts();
-        ftp_step();
-        DWORD delay = sys_timeouts_sleeptime();
-        if (!delay)
-            continue;
-        int n = rm_net_recv(rx, sizeof(rx), delay > 60000 ? 60000 : delay);
-        if (n < 0) {
-            rc = n;
+        rc = network_poll(60000);
+        if (rc < 0)
             break;
-        }
-        if (!n) {
-            timer_wakes++;
-            continue;
-        }
-        received++;
-        if (n < 14 || (memcmp(rx, mac, 6) && memcmp(rx, "\xff\xff\xff\xff\xff\xff", 6))) {
-            dropped++;
-            continue;
-        }
-        struct pbuf *p = pbuf_alloc(PBUF_RAW, n, PBUF_POOL);
-        if (!p) {
-            dropped++;
-            continue;
-        }
-        if (pbuf_take(p, rx, n) || nic.input(p, &nic)) {
-            pbuf_free(p);
-            dropped++;
-        }
+#ifdef LW_SSH
+        ssh_step();
+#endif
     }
 done:
     rm_net_close();
